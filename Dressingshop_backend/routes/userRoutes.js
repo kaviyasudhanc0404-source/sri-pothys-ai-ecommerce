@@ -1,42 +1,40 @@
 import express from "express";
 import {
   addAddress,
-  getAddresses,
-  updateAddress,
-  deleteAddress,
-  addToWishlist,
-  removeFromWishlist,
-  getWishlist,
-  updatePreferences,
-  getCart,
   addToCart,
-  updateCartItem,
-  removeFromCart,
+  addToWishlist,
   clearCart,
+  deleteAddress,
+  getAddresses,
+  getCart,
+  getWishlist,
+  removeFromCart,
+  removeFromWishlist,
+  updateAddress,
+  updateCartItem,
+  updatePreferences,
 } from "../controllers/userController.js";
 import { authenticateToken } from "../middleware/auth.js";
 
 const router = express.Router();
 
-// Address routes
-router.post("/addresses", authenticateToken, addAddress);
-router.get("/addresses", authenticateToken, getAddresses);
-router.put("/addresses/:addressId", authenticateToken, updateAddress);
-router.delete("/addresses/:addressId", authenticateToken, deleteAddress);
+router.use(authenticateToken);
 
-// Wishlist routes
-router.post("/wishlist", authenticateToken, addToWishlist);
-router.delete("/wishlist", authenticateToken, removeFromWishlist);
-router.get("/wishlist", authenticateToken, getWishlist);
+router.get("/addresses", getAddresses);
+router.post("/addresses", addAddress);
+router.put("/addresses/:addressId", updateAddress);
+router.delete("/addresses/:addressId", deleteAddress);
 
-// Preferences routes
-router.put("/preferences", authenticateToken, updatePreferences);
+router.get("/wishlist", getWishlist);
+router.post("/wishlist", addToWishlist);
+router.delete("/wishlist/:productId", removeFromWishlist);
 
-// Cart routes
-router.get("/cart", authenticateToken, getCart);
-router.post("/cart", authenticateToken, addToCart);
-router.put("/cart/:itemId", authenticateToken, updateCartItem);
-router.delete("/cart/:itemId", authenticateToken, removeFromCart);
-router.delete("/cart", authenticateToken, clearCart);
+router.put("/preferences", updatePreferences);
+
+router.get("/cart", getCart);
+router.post("/cart", addToCart);
+router.put("/cart/:itemId", updateCartItem);
+router.delete("/cart/:itemId", removeFromCart);
+router.delete("/cart", clearCart);
 
 export default router;

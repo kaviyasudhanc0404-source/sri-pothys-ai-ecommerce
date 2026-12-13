@@ -1,21 +1,21 @@
 import express from "express";
 import {
+  cancelOrder,
   createOrder,
-  getOrders,
-  getOrderById,
-  updateOrderStatus,
   getAllOrders,
+  getOrderById,
+  getOrders,
+  updateOrderStatus,
 } from "../controllers/orderController.js";
 import { authenticateToken, authorizeAdmin } from "../middleware/auth.js";
 
 const router = express.Router();
 
-// User routes
 router.post("/", authenticateToken, createOrder);
 router.get("/user/orders", authenticateToken, getOrders);
+router.put("/:id/cancel", authenticateToken, cancelOrder);
 router.get("/:id", authenticateToken, getOrderById);
 
-// Admin routes
 router.put("/:id/status", authenticateToken, authorizeAdmin, updateOrderStatus);
 router.get("/", authenticateToken, authorizeAdmin, getAllOrders);
 

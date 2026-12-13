@@ -4,55 +4,51 @@ import { Order } from "../models/Order.js";
 
 export const getDashboardData = async (req, res) => {
   try {
-    const [orders, users, products] = await Promise.all([
-      Order.find().sort({ createdAt: -1 }).limit(8).populate("userId", "firstName lastName email"),
-      User.find().select("_id role isActive createdAt"),
-      Product.find().select("_id stock category"),
+    const since = new Date();
+    since.setMonth(since.getMonth() - 11, 1);
+    since.setHours(0, 0, 0, 0);
+
+    const [recent, orderCount, revenueAgg, monthlyAgg, customers, activeCustomers, productCount] = await Promise.all([
+      Order.find().sort({ createdAt: -1 }).limit(8).populate("userId", "firstName lastName email").lean(),
+      Order.countDocuments(),
+      Order.aggregate([{ $match: { orderStatus: { $ne: "Cancelled" } } }, { $group: { _id: null, total: { $sum: "$total" } } }]),
+      Order.aggregate([
+        { $match: { orderStatus: { $ne: "Cancelled" }, createdAt: { $gte: since } } },
+        { $group: { _id: { y: { $year: "$createdAt" }, m: { $month: "$createdAt" } }, revenue: { $sum: "$total" } } },
+      ]),
+      User.countDocuments({ role: "user" }),
+      User.countDocuments({ role: "user", isActive: { $ne: false } }),
+      Product.countDocuments(),
     ]);
 
-    const totalRevenue = orders.reduce((sum, order) => sum + (order.total || 0), 0);
-    const orderCount = orders.length ? await Order.countDocuments() : 0;
-    const customerCount = users.filter((user) => user.role === "user").length;
-    const productCount = products.length;
-    const activeCustomers = users.filter((user) => user.role === "user" && user.isActive !== false).length;
-
-    const monthlyRevenueMap = new Map();
     const monthLabels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    for (let offset = 11; offset >= 0; offset -= 1) {
-      const date = new Date();
-      date.setMonth(date.getMonth() - offset);
-      const key = `${date.getFullYear()}-${date.getMonth()}`;
-      monthlyRevenueMap.set(key, { month: monthLabels[date.getMonth()], revenue: 0 });
-    }
-
-    const allOrders = await Order.find().select("total createdAt");
-    allOrders.forEach((order) => {
-      const date = new Date(order.createdAt);
-      const key = `${date.getFullYear()}-${date.getMonth()}`;
-      if (monthlyRevenueMap.has(key)) {
-        monthlyRevenueMap.get(key).revenue += order.total || 0;
-      }
+    const byMonth = new Map(monthlyAgg.map((entry) => [`${entry._id.y}-${entry._id.m}`, entry.revenue]));
+    const monthlyRevenue = Array.from({ length: 12 }, (_, index) => {
+      const date = new Date(since);
+      date.setMonth(since.getMonth() + index);
+      return {
+        month: monthLabels[date.getMonth()],
+        revenue: byMonth.get(`${date.getFullYear()}-${date.getMonth() + 1}`) || 0,
+      };
     });
-
-    const recentOrders = orders.map((order) => ({
-      id: order.orderId,
-      _id: order._id,
-      customer: order.userId ? `${order.userId.firstName} ${order.userId.lastName}` : "Guest User",
-      amount: order.total,
-      status: order.orderStatus,
-      date: order.createdAt,
-    }));
 
     res.json({
       stats: {
-        totalRevenue,
+        totalRevenue: revenueAgg[0]?.total || 0,
         orders: orderCount,
-        customers: customerCount,
+        customers,
         products: productCount,
         activeCustomers,
       },
-      monthlyRevenue: Array.from(monthlyRevenueMap.values()),
-      recentOrders,
+      monthlyRevenue,
+      recentOrders: recent.map((order) => ({
+        id: order.orderId,
+        _id: order._id,
+        customer: order.userId ? `${order.userId.firstName} ${order.userId.lastName}` : "Deleted user",
+        amount: order.total,
+        status: order.orderStatus,
+        date: order.createdAt,
+      })),
     });
   } catch (error) {
     console.error(error);
@@ -99,7 +95,11 @@ export const updateUserByAdmin = async (req, res) => {
     const { id } = req.params;
     const { firstName, lastName, phone, role, isActive } = req.body;
 
-    if (id === req.user.id && role && role !== "admin") {
+    if (role !== undefined && !["user", "admin"].includes(role)) {
+      return res.status(400).json({ error: "Invalid role" });
+    }
+
+    if (id === req.user.id && ((role && role !== "admin") || isActive === false)) {
       return res.status(400).json({ error: "You cannot remove your own admin access" });
     }
 
@@ -161,8 +161,9 @@ export const getAnalyticsData = async (req, res) => {
       User.find().select("role isActive createdAt lastLoginAt"),
     ]);
 
-    const totalRevenue = orders.reduce((sum, order) => sum + (order.total || 0), 0);
-    const averageOrderValue = orders.length ? totalRevenue / orders.length : 0;
+    const paidOrders = orders.filter((order) => order.orderStatus !== "Cancelled");
+    const totalRevenue = paidOrders.reduce((sum, order) => sum + (order.total || 0), 0);
+    const averageOrderValue = paidOrders.length ? totalRevenue / paidOrders.length : 0;
     const totalProducts = products.length;
     const totalCustomers = users.filter((user) => user.role === "user").length;
 

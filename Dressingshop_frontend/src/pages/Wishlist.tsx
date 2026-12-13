@@ -1,54 +1,45 @@
-import { useEffect } from "react";
-import { motion } from "framer-motion";
-import { ArrowLeft, Heart } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { Heart, Sparkles } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ProductGrid } from "@/components/ProductCard";
+import QuickViewModal from "@/components/QuickViewModal";
+import { EmptyState, PageHero } from "@/components/ui/primitives";
 import { useWishlist } from "@/context/WishlistContext";
-import { useAuth } from "@/context/AuthContext";
-import ProductCard from "@/components/ProductCard";
+import { formatPrice } from "@/lib/utils";
+import type { Product } from "@/types";
 
 const Wishlist = () => {
-  const { items: wishlistItems } = useWishlist();
-  const { isAuthenticated } = useAuth();
-  const navigate = useNavigate();
-
-  useEffect(() => {
-    if (!isAuthenticated) {
-      navigate("/login");
-    }
-  }, [isAuthenticated, navigate]);
+  const { items, isLoading } = useWishlist();
+  const [quickView, setQuickView] = useState<Product | null>(null);
+  const total = items.reduce((sum, item) => sum + item.price, 0);
 
   return (
-    <div className="min-h-screen">
-      <div className="gradient-maroon py-10">
-        <div className="container mx-auto px-4">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-2 text-sm text-primary-foreground/80 hover:text-primary-foreground"
-          >
-            <ArrowLeft className="w-4 h-4" /> Back to Home
-          </Link>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-primary-foreground">My Wishlist</h1>
-          <p className="text-primary-foreground/60 text-sm mt-1">Products you saved with the heart icon</p>
-        </div>
-      </div>
-
-      <div className="container mx-auto px-4 py-8">
-        {wishlistItems.length === 0 ? (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center py-16">
-            <Heart className="w-16 h-16 text-muted-foreground/20 mx-auto mb-4" />
-            <h2 className="font-display text-2xl font-bold mb-2">Your Wishlist is Empty</h2>
-            <p className="text-sm text-muted-foreground mb-6">Save items you love by tapping the heart icon.</p>
-            <Link to="/products" className="btn-gold">Browse Collection</Link>
-          </motion.div>
+    <>
+      <PageHero
+        kicker="Saved"
+        title={
+          <>
+            Your <span className="italic text-sheen">wishlist</span>
+          </>
+        }
+        description={items.length ? `${items.length} saved piece${items.length === 1 ? "" : "s"} · ${formatPrice(total)} in total` : undefined}
+      />
+      <section className="container py-10">
+        {!isLoading && items.length === 0 ? (
+          <>
+            <EmptyState icon={<Heart className="h-6 w-6" />} title="Nothing saved yet" description="Tap the heart on any piece to keep it here for later." action={{ label: "Explore the collection", to: "/products" }} />
+            <div className="mt-4 text-center">
+              <Link to="/ai-stylist" className="btn-ghost">
+                <Sparkles className="h-4 w-4" /> Let the AI Stylist suggest some
+              </Link>
+            </div>
+          </>
         ) : (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {wishlistItems.map((product) => (
-              <ProductCard key={product.id} product={product} />
-            ))}
-          </motion.div>
+          <ProductGrid products={items} loading={isLoading && items.length === 0} onQuickView={setQuickView} skeletons={4} />
         )}
-      </div>
-    </div>
+      </section>
+      <QuickViewModal product={quickView} onClose={() => setQuickView(null)} />
+    </>
   );
 };
 

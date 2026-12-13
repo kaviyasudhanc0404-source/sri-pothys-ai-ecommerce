@@ -1,6 +1,20 @@
 import { Product } from "../models/Product.js";
 import mongoose from "mongoose";
 
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Ratings and review counts are derived from customer reviews, so they are not editable here.
+const EDITABLE_FIELDS = ["name", "price", "originalPrice", "image", "category", "occasion", "color", "size", "description", "badge", "isNew", "stock", "sku"];
+
+const saveErrorResponse = (res, error, fallback) => {
+  if (error?.name === "ValidationError" || error?.name === "CastError") {
+    return res.status(400).json({ error: "Please check the product details: name, price, image, category, occasion and colour are required." });
+  }
+  if (error?.code === 11000) return res.status(409).json({ error: "Another product already uses this SKU." });
+  console.error(error);
+  return res.status(500).json({ error: fallback });
+};
+
 const normalizeLabel = (value) => {
   if (value === undefined || value === null) return value;
   const text = String(value).trim();
@@ -17,9 +31,9 @@ export const getAllProducts = async (req, res) => {
     const { category, occasion, color, minPrice, maxPrice, search, sort } = req.query;
     const filters = {};
 
-    if (category) filters.category = category;
-    if (occasion) filters.occasion = occasion;
-    if (color) filters.color = color;
+    if (category) filters.category = String(category);
+    if (occasion) filters.occasion = String(occasion);
+    if (color) filters.color = String(color);
 
     if (minPrice || maxPrice) {
       filters.price = {};
@@ -28,7 +42,8 @@ export const getAllProducts = async (req, res) => {
     }
 
     if (search) {
-      filters.name = { $regex: search, $options: "i" };
+      const pattern = { $regex: escapeRegex(String(search).slice(0, 80)), $options: "i" };
+      filters.$or = [{ name: pattern }, { category: pattern }, { color: pattern }, { occasion: pattern }];
     }
 
     let query = Product.find(filters);
@@ -46,7 +61,7 @@ export const getAllProducts = async (req, res) => {
       query = query.sort({ reviews: -1 }); // Default: popularity
     }
 
-    const products = await query.exec();
+    const products = await query.lean().exec();
 
     res.json({
       count: products.length,
@@ -81,51 +96,36 @@ export const getProductById = async (req, res) => {
 
 export const createProduct = async (req, res) => {
   try {
-    const {
-      name,
-      price,
-      originalPrice,
-      image,
-      category,
-      occasion,
-      color,
-      size,
-      rating,
-      reviews,
-      description,
-      badge,
-      isNew,
-      sku,
-      stock,
-    } = req.body;
+    const { name, price, originalPrice, image, category, occasion, color, size, description, badge, isNew, sku, stock } = req.body || {};
+
+    const numericPrice = Number(price);
+    if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
+      return res.status(400).json({ error: "Price must be greater than zero." });
+    }
+    const numericOriginal = Number(originalPrice);
+    const numericStock = Number(stock);
 
     const product = new Product({
       name: String(name || "").trim(),
-      price,
-      originalPrice,
+      price: numericPrice,
+      originalPrice: Number.isFinite(numericOriginal) && numericOriginal >= numericPrice ? numericOriginal : numericPrice,
       image: String(image || "").trim(),
       category: normalizeLabel(category),
       occasion: normalizeLabel(occasion),
       color: normalizeLabel(color),
-      size: (Array.isArray(size) ? size : [size]).map((item) => String(item).trim()).filter(Boolean),
-      rating,
-      reviews,
+      size: (Array.isArray(size) ? size : [size]).map((item) => String(item ?? "").trim()).filter(Boolean),
       description: description ? String(description).trim() : undefined,
       badge: badge ? String(badge).trim() : undefined,
-      isNew,
+      isNew: Boolean(isNew),
       sku: sku ? String(sku).trim() : `SKU-${Date.now()}`,
-      stock: stock ?? 100,
+      stock: Number.isFinite(numericStock) && numericStock >= 0 ? Math.floor(numericStock) : 100,
     });
 
     await product.save();
 
-    res.status(201).json({
-      message: "Product created successfully",
-      product,
-    });
+    return res.status(201).json({ message: "Product created successfully", product });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: error.message || "Failed to create product" });
+    return saveErrorResponse(res, error, "Failed to create product");
   }
 };
 
@@ -135,41 +135,30 @@ export const updateProduct = async (req, res) => {
       return res.status(400).json({ error: "Invalid product id" });
     }
 
-    const payload = {
-      ...req.body,
-      ...(req.body.name !== undefined ? { name: String(req.body.name).trim() } : {}),
-      ...(req.body.image !== undefined ? { image: String(req.body.image).trim() } : {}),
-      ...(req.body.category !== undefined ? { category: normalizeLabel(req.body.category) } : {}),
-      ...(req.body.occasion !== undefined ? { occasion: normalizeLabel(req.body.occasion) } : {}),
-      ...(req.body.color !== undefined ? { color: normalizeLabel(req.body.color) } : {}),
-      ...(req.body.size !== undefined
-        ? {
-            size: (Array.isArray(req.body.size) ? req.body.size : [req.body.size])
-              .map((item) => String(item).trim())
-              .filter(Boolean),
-          }
-        : {}),
-      ...(req.body.description !== undefined ? { description: String(req.body.description).trim() } : {}),
-      ...(req.body.badge !== undefined ? { badge: req.body.badge ? String(req.body.badge).trim() : undefined } : {}),
-      ...(req.body.sku !== undefined ? { sku: req.body.sku ? String(req.body.sku).trim() : undefined } : {}),
-    };
-
-    const product = await Product.findByIdAndUpdate(req.params.id, payload, {
-      new: true,
-      runValidators: true,
-    });
-
-    if (!product) {
-      return res.status(404).json({ error: "Product not found" });
+    const input = req.body || {};
+    const payload = Object.fromEntries(Object.entries(input).filter(([key]) => EDITABLE_FIELDS.includes(key)));
+    if (input.name !== undefined) payload.name = String(input.name).trim();
+    if (input.image !== undefined) payload.image = String(input.image).trim();
+    if (input.category !== undefined) payload.category = normalizeLabel(input.category);
+    if (input.occasion !== undefined) payload.occasion = normalizeLabel(input.occasion);
+    if (input.color !== undefined) payload.color = normalizeLabel(input.color);
+    if (input.size !== undefined) {
+      payload.size = (Array.isArray(input.size) ? input.size : [input.size]).map((item) => String(item ?? "").trim()).filter(Boolean);
+    }
+    if (input.description !== undefined) payload.description = String(input.description).trim();
+    if (input.badge !== undefined) payload.badge = input.badge ? String(input.badge).trim() : "";
+    if (input.sku !== undefined && !String(input.sku).trim()) delete payload.sku;
+    if (input.isNew !== undefined) payload.isNew = Boolean(input.isNew);
+    if (payload.price !== undefined && !(Number(payload.price) > 0)) {
+      return res.status(400).json({ error: "Price must be greater than zero." });
     }
 
-    res.json({
-      message: "Product updated successfully",
-      product,
-    });
+    const product = await Product.findByIdAndUpdate(req.params.id, payload, { new: true, runValidators: true });
+    if (!product) return res.status(404).json({ error: "Product not found" });
+
+    return res.json({ message: "Product updated successfully", product });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: error.message || "Failed to update product" });
+    return saveErrorResponse(res, error, "Failed to update product");
   }
 };
 

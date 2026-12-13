@@ -1,187 +1,135 @@
-import { createContext, useContext, useState, type ReactNode, useEffect, useCallback, useMemo, useRef } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { apiRequest } from "@/services/api";
 import { safeStorage } from "@/lib/storage";
+import type { User } from "@/types";
 
-type JwtPayload = {
-  exp?: number;
-  [key: string]: unknown;
-};
-
-function parseJwtPayload(token: string): JwtPayload | null {
-  try {
-    const parts = token.split(".");
-    if (parts.length < 2) return null;
-
-    const base64Url = parts[1];
-    const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
-
-    const json = atob(padded);
-    return JSON.parse(json) as JwtPayload;
-  } catch {
-    return null;
-  }
-}
-
-function getTokenExpiryMs(token: string): number | null {
-  const payload = parseJwtPayload(token);
-  if (!payload?.exp || typeof payload.exp !== "number") return null;
-  return payload.exp * 1000;
-}
-
-function isTokenExpired(token: string): boolean {
-  const expMs = getTokenExpiryMs(token);
-  if (!expMs) return false;
-  return Date.now() >= expMs;
-}
-
-interface User {
-  id: string;
-  _id?: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  role: "user" | "admin";
-  phone?: string;
-  dateOfBirth?: string;
-  gender?: "Male" | "Female" | "Other";
-}
+type AuthResponse = { token: string; user: User };
 
 interface AuthContextType {
   user: User | null;
   token: string | null;
-  isLoading: boolean;
+  isAuthenticated: boolean;
+  isAdmin: boolean;
   login: (email: string, password: string) => Promise<User>;
-  register: (firstName: string, lastName: string, email: string, password: string, phone?: string) => Promise<User>;
+  register: (input: { firstName: string; lastName: string; email: string; password: string; phone?: string }) => Promise<User>;
   updateUser: (user: User) => void;
   logout: () => void;
-  isAuthenticated: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const tokenExpiry = (token: string): number | null => {
+  try {
+    const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof payload.exp === "number" ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+};
+
+const isExpired = (token: string) => {
+  const expiry = tokenExpiry(token);
+  return expiry !== null && Date.now() >= expiry;
+};
+
+/** Read synchronously so protected pages know the session on the very first render. */
+const readSession = (): { token: string | null; user: User | null } => {
+  const token = safeStorage.get("authToken");
+  const rawUser = safeStorage.get("authUser");
+  if (!token || !rawUser || isExpired(token)) return { token: null, user: null };
+  try {
+    return { token, user: JSON.parse(rawUser) as User };
+  } catch {
+    return { token: null, user: null };
+  }
+};
+
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const logoutTimerIdRef = useRef<number | null>(null);
+  const [session, setSession] = useState(readSession);
 
-  // Load user from localStorage on mount
-  useEffect(() => {
-    const savedToken = safeStorage.get("authToken");
-    const savedUser = safeStorage.get("authUser");
-    if (savedToken && savedUser) {
-      try {
-        if (isTokenExpired(savedToken)) {
-          safeStorage.remove("authToken");
-          safeStorage.remove("authUser");
-          return;
-        }
-        setToken(savedToken);
-        setUser(JSON.parse(savedUser));
-      } catch {
-        safeStorage.remove("authToken");
-        safeStorage.remove("authUser");
-      }
+  const persist = useCallback((token: string | null, user: User | null) => {
+    if (token && user) {
+      safeStorage.set("authToken", token);
+      safeStorage.set("authUser", JSON.stringify(user));
+    } else {
+      safeStorage.remove("authToken");
+      safeStorage.remove("authUser");
     }
+    setSession({ token, user });
   }, []);
 
-  const login = async (email: string, password: string): Promise<User> => {
-    setIsLoading(true);
-    try {
-      const data = await apiRequest<{ token: string; user: User }>("/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ email, password }),
-      });
-      setToken(data.token);
-      setUser(data.user);
-      safeStorage.set("authToken", data.token);
-      safeStorage.set("authUser", JSON.stringify(data.user));
+  const logout = useCallback(() => persist(null, null), [persist]);
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const data = await apiRequest<AuthResponse>("/auth/login", { method: "POST", body: { email: email.trim(), password } });
+      persist(data.token, data.user);
       return data.user;
-    } finally {
-      setIsLoading(false);
-    }
-  };
+    },
+    [persist]
+  );
 
-  const register = async (firstName: string, lastName: string, email: string, password: string, phone?: string): Promise<User> => {
-    setIsLoading(true);
-    try {
-      const data = await apiRequest<{ token: string; user: User }>("/auth/register", {
-        method: "POST",
-        body: JSON.stringify({ firstName, lastName, email, password, phone }),
-      });
-      setToken(data.token);
-      setUser(data.user);
-      safeStorage.set("authToken", data.token);
-      safeStorage.set("authUser", JSON.stringify(data.user));
+  const register = useCallback<AuthContextType["register"]>(
+    async (input) => {
+      const data = await apiRequest<AuthResponse>("/auth/register", { method: "POST", body: input });
+      persist(data.token, data.user);
       return data.user;
-    } finally {
-      setIsLoading(false);
-    }
-  };
+    },
+    [persist]
+  );
 
-  const logout = useCallback(() => {
-    setUser(null);
-    setToken(null);
-    safeStorage.remove("authToken");
-    safeStorage.remove("authUser");
-  }, []);
+  const updateUser = useCallback(
+    (user: User) => {
+      setSession((current) => {
+        if (current.token) safeStorage.set("authUser", JSON.stringify(user));
+        return { ...current, user };
+      });
+    },
+    []
+  );
 
+  // api.ts fires this when the server rejects the token.
   useEffect(() => {
-    const handler = () => logout();
-    window.addEventListener("auth:logout", handler);
-    return () => window.removeEventListener("auth:logout", handler);
+    window.addEventListener("auth:logout", logout);
+    return () => window.removeEventListener("auth:logout", logout);
   }, [logout]);
 
+  // Log out exactly when the token expires.
   useEffect(() => {
-    if (logoutTimerIdRef.current) {
-      window.clearTimeout(logoutTimerIdRef.current);
-      logoutTimerIdRef.current = null;
-    }
+    if (!session.token) return;
+    const expiry = tokenExpiry(session.token);
+    if (!expiry) return;
+    const timer = window.setTimeout(logout, Math.max(0, expiry - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [session.token, logout]);
 
-    if (!token) return;
+  // Refresh the stored profile once per session (role or name may have changed).
+  useEffect(() => {
+    if (!session.token) return;
+    apiRequest<{ user: User }>("/auth/profile", { token: session.token })
+      .then((data) => data?.user && updateUser(data.user))
+      .catch(() => undefined);
+  }, [session.token, updateUser]);
 
-    const expMs = getTokenExpiryMs(token);
-    if (!expMs) return;
-
-    const msUntilExpiry = expMs - Date.now();
-    if (msUntilExpiry <= 0) {
-      logout();
-      return;
-    }
-
-    logoutTimerIdRef.current = window.setTimeout(() => {
-      logout();
-    }, msUntilExpiry);
-
-    return () => {
-      if (logoutTimerIdRef.current) {
-        window.clearTimeout(logoutTimerIdRef.current);
-        logoutTimerIdRef.current = null;
-      }
-    };
-  }, [token, logout]);
-
-  const updateUser = useCallback((nextUser: User) => {
-    setUser(nextUser);
-    safeStorage.set("authUser", JSON.stringify(nextUser));
-  }, []);
-
-  const isAuthenticated = useMemo(() => {
-    if (!token) return false;
-    if (isTokenExpired(token)) return false;
-    return true;
-  }, [token]);
-
-  return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, register, updateUser, logout, isAuthenticated }}>
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo<AuthContextType>(
+    () => ({
+      user: session.user,
+      token: session.token,
+      isAuthenticated: Boolean(session.token && session.user),
+      isAdmin: session.user?.role === "admin",
+      login,
+      register,
+      updateUser,
+      logout,
+    }),
+    [session, login, register, updateUser, logout]
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export const useAuth = () => {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used within AuthProvider");
-  return ctx;
+  const context = useContext(AuthContext);
+  if (!context) throw new Error("useAuth must be used within AuthProvider");
+  return context;
 };

@@ -1,94 +1,82 @@
-import { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import { motion } from "framer-motion";
-import { CheckCircle, Package, ArrowRight } from "lucide-react";
+import { ArrowRight, Check, Package } from "lucide-react";
+import { SmartImage } from "@/components/ui/primitives";
+import { formatDate, formatPrice } from "@/lib/utils";
+import type { Order } from "@/types";
 
-const confettiColors = ["#D4AF37", "#800020", "#E91E63", "#FFD700", "#FF69B4", "#FF6B6B"];
-
-const Confetti = () => {
-  const pieces = Array.from({ length: 50 }, (_, index) => ({
-    id: index,
-    left: Math.random() * 100,
-    delay: Math.random() * 2,
-    duration: 2 + Math.random() * 2,
-    color: confettiColors[Math.floor(Math.random() * confettiColors.length)],
-    size: 6 + Math.random() * 8,
-  }));
-
-  return (
-    <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
-      {pieces.map((piece) => (
-        <motion.div
-          key={piece.id}
-          initial={{ y: -20, x: `${piece.left}vw`, opacity: 1, rotate: 0 }}
-          animate={{ y: "110vh", opacity: 0, rotate: 720 }}
-          transition={{ duration: piece.duration, delay: piece.delay, ease: "easeIn" }}
-          className="absolute"
-          style={{ left: `${piece.left}%`, width: piece.size, height: piece.size, backgroundColor: piece.color, borderRadius: Math.random() > 0.5 ? "50%" : "2px" }}
-        />
-      ))}
-    </div>
-  );
-};
+const PAYMENT_LABELS: Record<string, string> = { cod: "Cash on delivery", upi: "UPI on delivery", card: "Card on delivery" };
 
 const OrderSuccess = () => {
-  const location = useLocation();
-  const order = (location.state as { order?: { _id: string; createdAt: string } } | null)?.order;
-  const [showConfetti, setShowConfetti] = useState(true);
+  const order = (useLocation().state as { order?: Order } | null)?.order;
+  if (!order) return <Navigate to="/orders" replace />;
 
-  useEffect(() => {
-    const timer = setTimeout(() => setShowConfetti(false), 4000);
-    return () => clearTimeout(timer);
-  }, []);
+  const eta = new Date(order.createdAt || Date.now());
+  eta.setDate(eta.getDate() + 6);
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
-      {showConfetti && <Confetti />}
-      <motion.div
-        initial={{ scale: 0.8, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ type: "spring", duration: 0.6 }}
-        className="glass-card-strong rounded-3xl p-6 sm:p-10 max-w-lg w-full text-center"
-      >
-        <motion.div
-          initial={{ scale: 0 }}
-          animate={{ scale: 1 }}
-          transition={{ delay: 0.3, type: "spring" }}
-          className="w-20 h-20 rounded-full gradient-gold flex items-center justify-center mx-auto mb-6 shadow-gold"
-        >
-          <CheckCircle className="w-10 h-10 text-maroon-dark" />
+    <section className="relative overflow-hidden">
+      <div className="grid-lines absolute inset-0" />
+      <div className="aurora-blob left-1/2 top-0 h-80 w-80 -translate-x-1/2 bg-success/25" />
+      <div className="container relative max-w-2xl py-14 sm:py-20">
+        <motion.div initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 240, damping: 16 }} className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-success text-white shadow-[0_0_60px_hsl(var(--success)/0.5)]">
+          <Check className="h-10 w-10" strokeWidth={2.5} />
+        </motion.div>
+        <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }} className="text-center">
+          <p className="kicker mt-8">Order confirmed</p>
+          <h1 className="mt-3 text-5xl leading-none sm:text-6xl">
+            Thank you<span className="italic text-sheen">!</span>
+          </h1>
+          <p className="mx-auto mt-4 max-w-md text-muted-foreground">We've received your order and will call or message you if we need anything before it ships.</p>
         </motion.div>
 
-        <h1 className="font-display text-2xl sm:text-3xl font-bold mb-3">Order Placed Successfully</h1>
-        <p className="text-muted-foreground mb-6">Thank you for shopping with Sri Pothys. Your payment and order details have been saved, and we will start processing it shortly.</p>
-
-        <div className="bg-muted/50 rounded-2xl p-4 mb-6">
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-muted-foreground">Order ID</span>
-            <span className="font-bold">{order ? `#${order._id.slice(-8).toUpperCase()}` : "Recently created"}</span>
-          </div>
-          <div className="flex items-center justify-between text-sm mt-2">
-            <span className="text-muted-foreground">Estimated Delivery</span>
-            <span className="font-bold">5-7 Business Days</span>
-          </div>
-          {order?.createdAt && (
-            <div className="flex items-center justify-between text-sm mt-2">
-              <span className="text-muted-foreground">Placed On</span>
-              <span className="font-bold">{new Date(order.createdAt).toLocaleDateString()}</span>
+        <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }} className="surface-strong mt-10 p-6">
+          <div className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">
+            <div>
+              <p className="kicker">Order</p>
+              <p className="mt-1 font-mono font-semibold">{order.orderId || order._id.slice(-8).toUpperCase()}</p>
             </div>
+            <div>
+              <p className="kicker">Total</p>
+              <p className="mt-1 font-semibold">{formatPrice(order.total)}</p>
+            </div>
+            <div>
+              <p className="kicker">Expected by</p>
+              <p className="mt-1 font-semibold">{formatDate(eta.toISOString())}</p>
+            </div>
+          </div>
+          <ul className="mt-6 space-y-3 border-t border-border pt-5">
+            {order.items.map((item, index) => (
+              <li key={`${item.productKey}-${index}`} className="flex items-center gap-3 text-sm">
+                <div className="relative h-14 w-12 shrink-0 overflow-hidden rounded-lg">
+                  <SmartImage src={item.image} alt={item.name} className="absolute inset-0 h-full w-full object-cover" />
+                </div>
+                <p className="min-w-0 flex-1 truncate">
+                  {item.name} <span className="text-muted-foreground">× {item.quantity}</span>
+                </p>
+                <p className="font-medium">{formatPrice(item.price * item.quantity)}</p>
+              </li>
+            ))}
+          </ul>
+          {order.address && (
+            <p className="mt-5 border-t border-border pt-5 text-sm text-muted-foreground">
+              <span className="font-semibold text-foreground">{order.address.name}</span> · {order.address.address}, {order.address.city}, {order.address.state} – {order.address.pincode}
+              <br />
+              {PAYMENT_LABELS[order.paymentMethod || "cod"]}
+            </p>
           )}
-        </div>
+        </motion.div>
 
-        <div className="flex flex-col sm:flex-row gap-3">
-          <Link to="/orders" className="flex-1 btn-maroon text-sm flex items-center justify-center gap-2">
-            <Package className="w-4 h-4" /> Track Order
+        <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+          <Link to="/orders" className="btn-primary">
+            <Package className="h-4 w-4" /> Track my orders
           </Link>
-          <Link to="/products" className="flex-1 btn-gold text-sm flex items-center justify-center gap-2">
-            Continue Shopping <ArrowRight className="w-4 h-4" />
+          <Link to="/products" className="btn-outline">
+            Continue shopping <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
-      </motion.div>
-    </div>
+      </div>
+    </section>
   );
 };
 

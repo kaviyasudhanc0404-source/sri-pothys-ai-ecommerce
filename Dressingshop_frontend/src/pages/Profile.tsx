@@ -1,475 +1,352 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { motion } from "framer-motion";
-import { useNavigate } from "react-router-dom";
-import { User, MapPin, Heart, Settings, LogOut, Plus, Trash2 } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { AnimatePresence, motion } from "framer-motion";
+import { Bell, Heart, LayoutDashboard, LogOut, MapPin, Package, Pencil, Plus, Star, Trash2, User as UserIcon, X } from "lucide-react";
 import { toast } from "sonner";
-import { useWishlist } from "@/context/WishlistContext";
+import { PageHero, Spinner } from "@/components/ui/primitives";
 import { useAuth } from "@/context/AuthContext";
-import ProductCard from "@/components/ProductCard";
+import { useCart } from "@/context/CartContext";
+import { useWishlist } from "@/context/WishlistContext";
 import { apiRequest } from "@/services/api";
-import { getErrorMessage } from "@/lib/utils";
+import { ADDRESS_FIELDS, EMPTY_ADDRESS, toAddressForm, validateAddress, type AddressErrors, type AddressForm } from "@/lib/address";
+import { cn, formatDate, getErrorMessage } from "@/lib/utils";
+import type { Address, User, UserPreferences } from "@/types";
 
-type ProfileApiUser = {
-  id?: string;
-  _id?: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  role: "user" | "admin";
-  phone?: string;
-  dateOfBirth?: string;
-  gender?: "Male" | "Female" | "Other";
-};
+type Tab = "details" | "addresses" | "preferences";
 
-const tabs = [
-  { id: "profile", label: "Profile", icon: User },
-  { id: "addresses", label: "Addresses", icon: MapPin },
-  { id: "wishlist", label: "Wishlist", icon: Heart },
-  { id: "settings", label: "Settings", icon: Settings },
+const TABS: Array<{ value: Tab; label: string; icon: typeof UserIcon }> = [
+  { value: "details", label: "Details", icon: UserIcon },
+  { value: "addresses", label: "Addresses", icon: MapPin },
+  { value: "preferences", label: "Notifications", icon: Bell },
 ];
 
-type ProfileForm = {
-  firstName: string;
-  lastName: string;
-  phone: string;
-  dateOfBirth: string;
-  gender: string;
-};
+const PREFERENCE_LABELS: Array<{ key: keyof UserPreferences; label: string; hint: string }> = [
+  { key: "emailNotifications", label: "Email updates", hint: "Order confirmations and shipping updates by email" },
+  { key: "smsNotifications", label: "SMS updates", hint: "Delivery alerts on your phone" },
+  { key: "pushNotifications", label: "New arrivals", hint: "Hear about new collections and festive drops" },
+];
 
-type AddressRecord = {
-  _id: string;
-  name: string;
-  address: string;
-  city: string;
-  state: string;
-  pincode: string;
-  phone: string;
-  isDefault?: boolean;
-};
-
-type AddressForm = Omit<AddressRecord, "_id" | "isDefault"> & {
-  isDefault: boolean;
-};
-
-const emptyAddressForm: AddressForm = {
-  name: "",
-  address: "",
-  city: "",
-  state: "",
-  pincode: "",
-  phone: "",
-  isDefault: false,
-};
-
-const formatDateForInput = (date?: string) => {
-  if (!date) return "";
-  return new Date(date).toISOString().slice(0, 10);
-};
-
-const formatAddress = (addr: AddressRecord) =>
-  [addr.address, addr.city, addr.state].filter(Boolean).join(", ") + (addr.pincode ? ` - ${addr.pincode}` : "");
-
-const Profile = () => {
-  const [activeTab, setActiveTab] = useState("profile");
-  const [profileForm, setProfileForm] = useState<ProfileForm>({
-    firstName: "",
-    lastName: "",
-    phone: "",
-    dateOfBirth: "",
-    gender: "",
+const DetailsTab = () => {
+  const { user, token, updateUser } = useAuth();
+  const [form, setForm] = useState({
+    firstName: user?.firstName || "",
+    lastName: user?.lastName || "",
+    phone: user?.phone || "",
+    gender: user?.gender || "",
+    dateOfBirth: user?.dateOfBirth ? user.dateOfBirth.slice(0, 10) : "",
   });
-  const [addresses, setAddresses] = useState<AddressRecord[]>([]);
-  const [addressForm, setAddressForm] = useState<AddressForm>(emptyAddressForm);
-  const [showAddressForm, setShowAddressForm] = useState(false);
-  const [isSavingProfile, setIsSavingProfile] = useState(false);
-  const [isSavingAddress, setIsSavingAddress] = useState(false);
-  const { items: wishlistItems } = useWishlist();
-  const { user, token, updateUser, logout, isAuthenticated } = useAuth();
-  const navigate = useNavigate();
+  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (!isAuthenticated) {
-      navigate("/login");
-    }
-  }, [isAuthenticated, navigate]);
-
-  useEffect(() => {
-    if (!token) return;
-    let cancelled = false;
-
-    const loadProfile = async () => {
-      try {
-        const data = await apiRequest<{ user: ProfileApiUser }>("/auth/profile", { token });
-        if (!cancelled && data?.user) {
-          updateUser({ ...data.user, id: String(data.user.id || data.user._id) });
-        }
-      } catch (error) {
-        if (!cancelled) {
-          toast.error("Could not load profile", { description: getErrorMessage(error) || "Please refresh and try again." });
-        }
-      }
-    };
-
-    loadProfile().catch(() => undefined);
-
-    return () => {
-      cancelled = true;
-    };
-  }, [token, updateUser]);
-
-  useEffect(() => {
-    if (!user) return;
-    setProfileForm({
-      firstName: user.firstName || "",
-      lastName: user.lastName || "",
-      phone: user.phone || "",
-      dateOfBirth: formatDateForInput(user.dateOfBirth),
-      gender: user.gender || "",
-    });
-  }, [user]);
-
-  useEffect(() => {
-    if (!token || activeTab !== "addresses") return;
-    let cancelled = false;
-
-    const loadAddresses = async () => {
-      try {
-        const data = await apiRequest<{ addresses: AddressRecord[] }>("/users/addresses", { token });
-        if (!cancelled) setAddresses(data?.addresses || []);
-      } catch (error) {
-        if (!cancelled) {
-          toast.error("Could not load addresses", { description: getErrorMessage(error) || "Please try again." });
-        }
-      }
-    };
-
-    loadAddresses().catch(() => undefined);
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab, token]);
-
-  const handleLogout = () => {
-    logout();
-    navigate("/login");
-  };
-
-  const saveProfile = async (event: FormEvent) => {
+  const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!token || !user) return;
-
-    if (!profileForm.firstName.trim() || !profileForm.lastName.trim()) {
-      toast.error("First name and last name are required");
-      return;
-    }
-
-    setIsSavingProfile(true);
+    if (!form.firstName.trim() || !form.lastName.trim()) return toast.error("Please enter your first and last name");
+    setSaving(true);
     try {
-      const data = await apiRequest<{ user: ProfileApiUser }>("/auth/profile", {
-        method: "PUT",
-        token,
-        body: JSON.stringify({
-          firstName: profileForm.firstName.trim(),
-          lastName: profileForm.lastName.trim(),
-          phone: profileForm.phone.trim(),
-          dateOfBirth: profileForm.dateOfBirth,
-          gender: profileForm.gender,
-        }),
-      });
-      const savedUser = { ...(data?.user || user), id: String(data?.user?.id || data?.user?._id || user.id) };
-      updateUser(savedUser);
-      toast.success("Profile updated");
+      const data = await apiRequest<{ user: User }>("/auth/profile", { method: "PUT", token, body: form });
+      updateUser(data.user);
+      toast.success("Profile saved");
     } catch (error) {
-      toast.error("Could not update profile", { description: getErrorMessage(error) || "Please try again." });
+      toast.error("Couldn't save your profile", { description: getErrorMessage(error) });
     } finally {
-      setIsSavingProfile(false);
+      setSaving(false);
     }
   };
 
-  const saveAddress = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!token) return;
-
-    const payload = {
-      ...addressForm,
-      name: addressForm.name.trim(),
-      address: addressForm.address.trim(),
-      city: addressForm.city.trim(),
-      state: addressForm.state.trim(),
-      pincode: addressForm.pincode.trim(),
-      phone: addressForm.phone.trim(),
-    };
-
-    if (!payload.name || !payload.address || !payload.city || !payload.state || !payload.pincode || !payload.phone) {
-      toast.error("Please fill all address details");
-      return;
-    }
-
-    setIsSavingAddress(true);
-    try {
-      await apiRequest("/users/addresses", {
-        method: "POST",
-        token,
-        body: JSON.stringify(payload),
-      });
-      const data = await apiRequest<{ addresses: AddressRecord[] }>("/users/addresses", { token });
-      setAddresses(data?.addresses || []);
-      setAddressForm(emptyAddressForm);
-      setShowAddressForm(false);
-      toast.success("Address saved");
-    } catch (error) {
-      toast.error("Could not save address", { description: getErrorMessage(error) || "Please try again." });
-    } finally {
-      setIsSavingAddress(false);
-    }
-  };
-
-  const removeAddress = async (addressId: string) => {
-    if (!token) return;
-    try {
-      await apiRequest(`/users/addresses/${addressId}`, { method: "DELETE", token });
-      setAddresses((current) => current.filter((addr) => addr._id !== addressId));
-      toast.success("Address deleted");
-    } catch (error) {
-      toast.error("Could not delete address", { description: getErrorMessage(error) || "Please try again." });
-    }
-  };
-
-  if (!user) {
-    return null;
-  }
-
-  const userInitials = `${user.firstName?.[0] || ""}${user.lastName?.[0] || ""}`.toUpperCase();
+  const set = (key: keyof typeof form) => (event: { target: { value: string } }) => setForm((current) => ({ ...current, [key]: event.target.value }));
 
   return (
-    <div className="min-h-screen">
-      <div className="gradient-maroon py-10">
-        <div className="container mx-auto px-4">
-          <div className="flex items-center gap-4 min-w-0">
-            <div className="w-16 h-16 rounded-full gradient-gold flex items-center justify-center text-xl font-bold text-maroon-dark">
-              {userInitials}
-            </div>
-            <div className="min-w-0">
-              <h1 className="font-display text-2xl font-bold text-primary-foreground">
-                {user.firstName} {user.lastName}
-              </h1>
-              <p className="text-primary-foreground/60 text-sm break-words">
-                {user.email} - {user.role === "admin" ? "Admin" : "Member"} since 2024
+    <form onSubmit={save} className="grid gap-4 sm:grid-cols-2">
+      <div>
+        <label htmlFor="first-name" className="label">First name</label>
+        <input id="first-name" value={form.firstName} onChange={set("firstName")} autoComplete="given-name" maxLength={50} className="input" />
+      </div>
+      <div>
+        <label htmlFor="last-name" className="label">Last name</label>
+        <input id="last-name" value={form.lastName} onChange={set("lastName")} autoComplete="family-name" maxLength={50} className="input" />
+      </div>
+      <div>
+        <label htmlFor="email" className="label">Email</label>
+        <input id="email" value={user?.email || ""} disabled className="input opacity-60" />
+      </div>
+      <div>
+        <label htmlFor="phone" className="label">Phone</label>
+        <input id="phone" value={form.phone} onChange={set("phone")} autoComplete="tel" inputMode="tel" maxLength={20} placeholder="10-digit mobile number" className="input" />
+      </div>
+      <div>
+        <label htmlFor="gender" className="label">Gender</label>
+        <select id="gender" value={form.gender} onChange={set("gender")} className="input">
+          <option value="">Prefer not to say</option>
+          <option value="Female">Female</option>
+          <option value="Male">Male</option>
+          <option value="Other">Other</option>
+        </select>
+      </div>
+      <div>
+        <label htmlFor="dob" className="label">Date of birth</label>
+        <input id="dob" type="date" value={form.dateOfBirth} onChange={set("dateOfBirth")} max={new Date().toISOString().slice(0, 10)} className="input" />
+      </div>
+      <div className="sm:col-span-2">
+        <button type="submit" disabled={saving} className="btn-primary">
+          {saving && <Spinner className="h-4 w-4" />} Save changes
+        </button>
+      </div>
+    </form>
+  );
+};
+
+const AddressesTab = () => {
+  const { token } = useAuth();
+  const [addresses, setAddresses] = useState<Address[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState<string | "new" | null>(null);
+  const [form, setForm] = useState<AddressForm>(EMPTY_ADDRESS);
+  const [errors, setErrors] = useState<AddressErrors>({});
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    apiRequest<{ addresses: Address[] }>("/users/addresses", { token })
+      .then((data) => setAddresses(data.addresses ?? []))
+      .catch((error) => toast.error("Couldn't load addresses", { description: getErrorMessage(error) }))
+      .finally(() => setLoading(false));
+  }, [token]);
+
+  const open = (address?: Address) => {
+    setErrors({});
+    setForm(address ? toAddressForm(address) : EMPTY_ADDRESS);
+    setEditing(address ? address._id : "new");
+  };
+
+  const request = async (action: () => Promise<{ addresses: Address[] }>, success: string) => {
+    setBusy(true);
+    try {
+      const data = await action();
+      setAddresses(data.addresses ?? []);
+      toast.success(success);
+      return true;
+    } catch (error) {
+      toast.error(getErrorMessage(error));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const found = validateAddress(form);
+    setErrors(found);
+    if (Object.keys(found).length) return;
+    const ok =
+      editing === "new"
+        ? await request(() => apiRequest("/users/addresses", { method: "POST", token, body: form }), "Address added")
+        : await request(() => apiRequest(`/users/addresses/${editing}`, { method: "PUT", token, body: form }), "Address updated");
+    if (ok) setEditing(null);
+  };
+
+  if (loading) return <div className="skeleton h-32 rounded-2xl" />;
+
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        {addresses.map((entry) => (
+          <div key={entry._id} className={cn("rounded-2xl border p-4 text-sm", entry.isDefault ? "border-foreground/50" : "border-border")}>
+            <div className="flex items-start justify-between gap-2">
+              <p className="flex items-center gap-2 font-semibold">
+                {entry.name}
+                {entry.isDefault && <span className="chip !min-h-5 !px-2 text-[10px]">Default</span>}
               </p>
+              <div className="-mr-2 -mt-2 flex">
+                <button onClick={() => open(entry)} className="btn-icon !h-9 !w-9 border-0" aria-label="Edit address">
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={() => window.confirm("Delete this address?") && void request(() => apiRequest(`/users/addresses/${entry._id}`, { method: "DELETE", token }), "Address deleted")}
+                  className="btn-icon !h-9 !w-9 border-0"
+                  aria-label="Delete address"
+                  disabled={busy}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
+            <p className="mt-1.5 text-muted-foreground">
+              {entry.address}, {entry.city}, {entry.state} – {entry.pincode}
+            </p>
+            <p className="mt-1 text-muted-foreground">{entry.phone}</p>
+            {!entry.isDefault && (
+              <button
+                onClick={() => void request(() => apiRequest(`/users/addresses/${entry._id}`, { method: "PUT", token, body: { isDefault: true } }), "Default address updated")}
+                disabled={busy}
+                className="mt-3 inline-flex items-center gap-1 text-xs font-semibold hover:underline"
+              >
+                <Star className="h-3 w-3" /> Make default
+              </button>
+            )}
           </div>
-        </div>
+        ))}
+        {addresses.length < 10 && editing === null && (
+          <button onClick={() => open()} className="flex min-h-28 items-center justify-center gap-2 rounded-2xl border border-dashed border-border text-sm font-semibold transition hover:border-foreground/40">
+            <Plus className="h-4 w-4" /> Add address
+          </button>
+        )}
       </div>
 
-      <div className="container mx-auto px-4 py-8">
-        <div className="flex gap-2 mb-8 overflow-x-auto pb-2">
-          {tabs.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              onClick={() => setActiveTab(id)}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-medium shrink-0 transition-all ${
-                activeTab === id ? "gradient-maroon text-primary-foreground shadow-maroon" : "bg-muted text-muted-foreground hover:bg-muted/80"
-              }`}
-            >
-              <Icon className="w-4 h-4" /> {label}
-            </button>
-          ))}
-        </div>
-
-        {activeTab === "profile" && (
-          <motion.form onSubmit={saveProfile} initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="glass-card rounded-2xl p-6 max-w-2xl">
-            <h2 className="font-display text-xl font-bold mb-6">Personal Information</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="text-xs font-semibold mb-1.5 block text-muted-foreground">First Name</label>
-                <input
-                  value={profileForm.firstName}
-                  onChange={(e) => setProfileForm((prev) => ({ ...prev, firstName: e.target.value }))}
-                  className="w-full bg-muted rounded-2xl px-4 py-3 text-sm outline-none focus:ring-2 ring-primary/30"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-semibold mb-1.5 block text-muted-foreground">Last Name</label>
-                <input
-                  value={profileForm.lastName}
-                  onChange={(e) => setProfileForm((prev) => ({ ...prev, lastName: e.target.value }))}
-                  className="w-full bg-muted rounded-2xl px-4 py-3 text-sm outline-none focus:ring-2 ring-primary/30"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-semibold mb-1.5 block text-muted-foreground">Email</label>
-                <input
-                  value={user.email}
-                  className="w-full bg-muted rounded-2xl px-4 py-3 text-sm outline-none opacity-70"
-                  disabled
-                />
-              </div>
-              <div>
-                <label className="text-xs font-semibold mb-1.5 block text-muted-foreground">Phone</label>
-                <input
-                  value={profileForm.phone}
-                  onChange={(e) => setProfileForm((prev) => ({ ...prev, phone: e.target.value }))}
-                  className="w-full bg-muted rounded-2xl px-4 py-3 text-sm outline-none focus:ring-2 ring-primary/30"
-                  placeholder="Enter phone number"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-semibold mb-1.5 block text-muted-foreground">Date of Birth</label>
-                <input
-                  type="date"
-                  value={profileForm.dateOfBirth}
-                  onChange={(e) => setProfileForm((prev) => ({ ...prev, dateOfBirth: e.target.value }))}
-                  className="w-full bg-muted rounded-2xl px-4 py-3 text-sm outline-none focus:ring-2 ring-primary/30"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-semibold mb-1.5 block text-muted-foreground">Gender</label>
-                <select
-                  value={profileForm.gender}
-                  onChange={(e) => setProfileForm((prev) => ({ ...prev, gender: e.target.value }))}
-                  className="w-full bg-muted rounded-2xl px-4 py-3 text-sm outline-none focus:ring-2 ring-primary/30 cursor-pointer"
-                >
-                  <option value="">Select Gender</option>
-                  <option value="Male">Male</option>
-                  <option value="Female">Female</option>
-                  <option value="Other">Other</option>
-                </select>
-              </div>
+      <AnimatePresence>
+        {editing !== null && (
+          <motion.form initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} onSubmit={submit} className="rounded-2xl border border-border p-5" noValidate>
+            <div className="mb-4 flex items-center justify-between">
+              <p className="font-semibold">{editing === "new" ? "New address" : "Edit address"}</p>
+              <button type="button" onClick={() => setEditing(null)} className="btn-icon !h-9 !w-9 border-0" aria-label="Cancel">
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <button type="submit" disabled={isSavingProfile} className="btn-gold mt-6 text-sm disabled:opacity-60">
-              {isSavingProfile ? "Saving..." : "Save Changes"}
+            <div className="grid gap-4 sm:grid-cols-2">
+              {ADDRESS_FIELDS.map((field) => (
+                <div key={field.key} className={cn(field.wide && "sm:col-span-2")}>
+                  <label htmlFor={`profile-${field.key}`} className="label">{field.label}</label>
+                  <input
+                    id={`profile-${field.key}`}
+                    value={form[field.key]}
+                    onChange={(event) => setForm((current) => ({ ...current, [field.key]: event.target.value }))}
+                    placeholder={field.placeholder}
+                    autoComplete={field.autoComplete}
+                    inputMode={field.inputMode}
+                    maxLength={field.maxLength}
+                    className={cn("input", errors[field.key] && "border-destructive")}
+                    aria-invalid={Boolean(errors[field.key])}
+                  />
+                  {errors[field.key] && <p className="mt-1 text-xs text-destructive">{errors[field.key]}</p>}
+                </div>
+              ))}
+            </div>
+            <button type="submit" disabled={busy} className="btn-primary mt-5">
+              {busy && <Spinner className="h-4 w-4" />} Save address
             </button>
           </motion.form>
         )}
-
-        {activeTab === "addresses" && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4 max-w-2xl">
-            {addresses.length === 0 && !showAddressForm && (
-              <div className="glass-card rounded-2xl p-6 text-center text-sm text-muted-foreground">
-                No saved addresses yet.
-              </div>
-            )}
-
-            {addresses.map((addr) => (
-              <div key={addr._id} className={`glass-card rounded-2xl p-5 ${addr.isDefault ? "ring-2 ring-gold/50" : ""}`}>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <span className="font-display font-semibold">{addr.name}</span>
-                    {addr.isDefault && <span className="px-2 py-0.5 rounded-full gradient-gold text-[10px] font-bold text-maroon-dark">Default</span>}
-                  </div>
-                  <button onClick={() => void removeAddress(addr._id)} className="text-destructive hover:bg-destructive/10 p-2 rounded-xl" aria-label="Delete address">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-                <p className="text-sm text-muted-foreground">{formatAddress(addr)}</p>
-                <p className="text-xs text-muted-foreground mt-1">{addr.phone}</p>
-              </div>
-            ))}
-
-            {showAddressForm && (
-              <form onSubmit={saveAddress} className="glass-card rounded-2xl p-5">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {[
-                    { key: "name", label: "Address Name", placeholder: "Home" },
-                    { key: "phone", label: "Phone", placeholder: "+91 88702 94044" },
-                    { key: "address", label: "Address", placeholder: "House/Flat, Street", full: true },
-                    { key: "city", label: "City", placeholder: "Swamimalai" },
-                    { key: "state", label: "State", placeholder: "Tamil Nadu" },
-                    { key: "pincode", label: "Pincode", placeholder: "612302" },
-                  ].map((field) => (
-                    <div key={field.key} className={field.full ? "md:col-span-2" : ""}>
-                      <label className="text-xs font-semibold mb-1.5 block text-muted-foreground">{field.label}</label>
-                      <input
-                        value={addressForm[field.key as keyof AddressForm] as string}
-                        onChange={(e) => setAddressForm((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                        placeholder={field.placeholder}
-                        className="w-full bg-muted rounded-2xl px-4 py-3 text-sm outline-none focus:ring-2 ring-primary/30"
-                      />
-                    </div>
-                  ))}
-                </div>
-                <label className="flex items-center gap-2 mt-4 text-sm text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    checked={addressForm.isDefault}
-                    onChange={(e) => setAddressForm((prev) => ({ ...prev, isDefault: e.target.checked }))}
-                  />
-                  Set as default address
-                </label>
-                <div className="flex flex-wrap gap-3 mt-5">
-                  <button type="submit" disabled={isSavingAddress} className="btn-gold text-sm disabled:opacity-60">
-                    {isSavingAddress ? "Saving..." : "Save Address"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddressForm(emptyAddressForm);
-                      setShowAddressForm(false);
-                    }}
-                    className="px-4 py-2 rounded-xl bg-muted text-sm font-medium text-muted-foreground"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {!showAddressForm && (
-              <button
-                onClick={() => setShowAddressForm(true)}
-                className="w-full border-2 border-dashed border-border rounded-2xl p-5 text-center text-sm text-muted-foreground hover:border-primary/50 hover:bg-muted/50 transition-all flex items-center justify-center gap-2"
-              >
-                <Plus className="w-4 h-4" /> Add New Address
-              </button>
-            )}
-          </motion.div>
-        )}
-
-        {activeTab === "wishlist" && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-            {wishlistItems.length === 0 ? (
-              <div className="text-center py-16">
-                <Heart className="w-16 h-16 text-muted-foreground/20 mx-auto mb-4" />
-                <h3 className="font-display text-xl font-bold mb-2">Your Wishlist is Empty</h3>
-                <p className="text-sm text-muted-foreground">Save items you love by tapping the heart icon</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {wishlistItems.map((p) => <ProductCard key={p.id} product={p} />)}
-              </div>
-            )}
-          </motion.div>
-        )}
-
-        {activeTab === "settings" && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="glass-card rounded-2xl p-6 max-w-2xl space-y-4">
-            {[
-              { label: "Email Notifications", desc: "Receive order updates via email" },
-              { label: "SMS Notifications", desc: "Get SMS for offers and deals" },
-              { label: "Push Notifications", desc: "Browser notifications for new arrivals" },
-            ].map((setting) => (
-              <div key={setting.label} className="flex items-center justify-between gap-4 py-3 border-b border-border last:border-0">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold">{setting.label}</p>
-                  <p className="text-xs text-muted-foreground">{setting.desc}</p>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input type="checkbox" defaultChecked className="sr-only peer" />
-                  <div className="w-10 h-6 bg-muted rounded-full peer peer-checked:bg-primary after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-background after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:after:translate-x-4"></div>
-                </label>
-              </div>
-            ))}
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-2 text-destructive hover:bg-destructive/10 px-4 py-2 rounded-xl text-sm font-medium transition-colors mt-4"
-            >
-              <LogOut className="w-4 h-4" /> Sign Out
-            </button>
-          </motion.div>
-        )}
-      </div>
+      </AnimatePresence>
     </div>
+  );
+};
+
+const PreferencesTab = () => {
+  const { user, token, updateUser } = useAuth();
+  const [prefs, setPrefs] = useState<UserPreferences>({ emailNotifications: true, smsNotifications: true, pushNotifications: true, ...user?.preferences });
+
+  const toggle = async (key: keyof UserPreferences) => {
+    const previous = prefs;
+    const next = { ...prefs, [key]: !prefs[key] };
+    setPrefs(next);
+    try {
+      const data = await apiRequest<{ preferences: UserPreferences }>("/users/preferences", { method: "PUT", token, body: { [key]: next[key] } });
+      if (user) updateUser({ ...user, preferences: data.preferences });
+    } catch (error) {
+      setPrefs(previous);
+      toast.error("Couldn't save preference", { description: getErrorMessage(error) });
+    }
+  };
+
+  return (
+    <ul className="divide-y divide-border">
+      {PREFERENCE_LABELS.map(({ key, label, hint }) => (
+        <li key={key} className="flex items-center justify-between gap-4 py-4 first:pt-0">
+          <div>
+            <p className="text-sm font-semibold">{label}</p>
+            <p className="text-xs text-muted-foreground">{hint}</p>
+          </div>
+          <button
+            role="switch"
+            aria-checked={Boolean(prefs[key])}
+            aria-label={label}
+            onClick={() => void toggle(key)}
+            className={cn("relative h-7 w-12 shrink-0 rounded-full transition-colors", prefs[key] ? "bg-sheen" : "bg-muted")}
+          >
+            <span className={cn("absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all", prefs[key] ? "left-6" : "left-1")} />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+};
+
+const Profile = () => {
+  const navigate = useNavigate();
+  const { user, isAdmin, logout } = useAuth();
+  const { totalItems } = useCart();
+  const { items: saved } = useWishlist();
+  const [tab, setTab] = useState<Tab>("details");
+
+  if (!user) return null;
+  const initials = `${user.firstName.charAt(0)}${user.lastName.charAt(0)}`.toUpperCase();
+
+  const signOut = () => {
+    logout();
+    toast.success("Signed out");
+    navigate("/");
+  };
+
+  return (
+    <>
+      <PageHero kicker="Account" title={<>Hello, <span className="italic text-sheen">{user.firstName}</span></>} />
+      <section className="container grid gap-6 py-10 lg:grid-cols-[320px_1fr]">
+        <aside className="space-y-4 lg:sticky lg:top-28 lg:self-start">
+          <div className="surface-strong p-6">
+            <div className="flex items-center gap-4">
+              <span className="ring-sheen flex h-16 w-16 items-center justify-center rounded-full bg-card font-display text-2xl">{initials}</span>
+              <div className="min-w-0">
+                <p className="truncate font-semibold">
+                  {user.firstName} {user.lastName}
+                </p>
+                <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                {user.createdAt && <p className="mt-1 text-[11px] text-muted-foreground">Member since {formatDate(user.createdAt)}</p>}
+              </div>
+            </div>
+            <div className="mt-6 grid grid-cols-2 gap-2">
+              <Link to="/wishlist" className="rounded-2xl bg-muted/60 p-3 text-center transition hover:bg-muted">
+                <Heart className="mx-auto h-4 w-4" />
+                <p className="mt-1 text-lg font-semibold">{saved.length}</p>
+                <p className="text-[11px] text-muted-foreground">Saved</p>
+              </Link>
+              <Link to="/cart" className="rounded-2xl bg-muted/60 p-3 text-center transition hover:bg-muted">
+                <Package className="mx-auto h-4 w-4" />
+                <p className="mt-1 text-lg font-semibold">{totalItems}</p>
+                <p className="text-[11px] text-muted-foreground">In bag</p>
+              </Link>
+            </div>
+          </div>
+          <nav className="surface p-2">
+            <Link to="/orders" className="btn-ghost w-full !justify-start">
+              <Package className="h-4 w-4" /> My orders
+            </Link>
+            {isAdmin && (
+              <Link to="/admin" className="btn-ghost w-full !justify-start">
+                <LayoutDashboard className="h-4 w-4" /> Admin dashboard
+              </Link>
+            )}
+            <button onClick={signOut} className="btn-ghost w-full !justify-start text-destructive">
+              <LogOut className="h-4 w-4" /> Sign out
+            </button>
+          </nav>
+        </aside>
+
+        <div className="surface p-5 sm:p-7">
+          <div className="mb-6 flex gap-1 overflow-x-auto rounded-full bg-muted/60 p-1 scrollbar-hide">
+            {TABS.map(({ value, label, icon: Icon }) => (
+              <button
+                key={value}
+                onClick={() => setTab(value)}
+                className={cn("flex h-10 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 text-sm font-semibold transition", tab === value ? "bg-card shadow-sm" : "text-muted-foreground hover:text-foreground")}
+              >
+                <Icon className="h-4 w-4" /> {label}
+              </button>
+            ))}
+          </div>
+          {tab === "details" && <DetailsTab />}
+          {tab === "addresses" && <AddressesTab />}
+          {tab === "preferences" && <PreferencesTab />}
+        </div>
+      </section>
+    </>
   );
 };
 

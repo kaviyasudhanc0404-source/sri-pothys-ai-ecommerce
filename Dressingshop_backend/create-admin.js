@@ -24,21 +24,22 @@ const createAdminUser = async () => {
     const adminLastName = getRequiredEnv("ADMIN_LAST_NAME");
     const adminPhone = getRequiredEnv("ADMIN_PHONE");
 
-    await User.deleteOne({ email: adminEmail });
-    console.log("Cleared any existing admin user");
-
-    const adminUser = new User({
+    // Update in place when the account exists, so its orders, addresses and history are kept.
+    const existing = await User.findOne({ email: adminEmail.toLowerCase() });
+    const adminUser = existing || new User({ email: adminEmail });
+    Object.assign(adminUser, {
       firstName: adminFirstName,
       lastName: adminLastName,
-      email: adminEmail,
       password: adminPassword,
       phone: adminPhone,
       role: "admin",
+      isActive: true,
     });
 
     await adminUser.save();
+    console.log(existing ? "Existing account promoted/updated to admin" : "New admin account created");
 
-    console.log("\nAdmin user created successfully");
+    console.log("\nAdmin user ready");
     console.log("====================================");
     console.log(`Email: ${adminEmail}`);
     console.log("Password: set via ADMIN_PASSWORD");

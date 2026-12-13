@@ -1,300 +1,299 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import ProductCard from "@/components/ProductCard";
-import QuickPreviewModal from "@/components/QuickPreviewModal";
-import { Product } from "@/data/products";
-import { fetchProducts } from "@/services/productCatalog";
-import { toast } from "sonner";
-import { getErrorMessage } from "@/lib/utils";
+import { AnimatePresence, motion } from "framer-motion";
+import { RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { ProductGrid } from "@/components/ProductCard";
+import QuickViewModal from "@/components/QuickViewModal";
+import { EmptyState, PageHero } from "@/components/ui/primitives";
+import { useProducts } from "@/hooks/useCatalog";
+import { AUDIENCE_LABELS, isInStock } from "@/services/catalog";
+import { cn, colorSwatch, formatPrice } from "@/lib/utils";
+import type { Audience, Product } from "@/types";
 
-const colorOptions = ["Red", "Blue", "Maroon", "Pink", "Gold", "Green", "Purple", "Cream", "Black", "White", "Beige", "Khaki", "Multi"];
+const SORTS = [
+  { value: "popular", label: "Most popular" },
+  { value: "new", label: "New in" },
+  { value: "price-asc", label: "Price: low to high" },
+  { value: "price-desc", label: "Price: high to low" },
+  { value: "rating", label: "Top rated" },
+];
+
+const AUDIENCES: Audience[] = ["women", "men", "kids"];
 
 const Products = () => {
-  const [quickView, setQuickView] = useState<Product | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const [sortBy, setSortBy] = useState("popularity");
-  const [priceRange, setPriceRange] = useState<[number, number]>([0, 30000]);
-  const [selectedColors, setSelectedColors] = useState<string[]>([]);
-  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
-  const [selectedOccasions, setSelectedOccasions] = useState<string[]>([]);
-  const [search, setSearch] = useState("");
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: products = [], isLoading, isError, refetch } = useProducts();
   const [params, setParams] = useSearchParams();
+  const [quickView, setQuickView] = useState<Product | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [searchDraft, setSearchDraft] = useState(params.get("q") || "");
 
-  useEffect(() => {
-    const query = params.get("search") || "";
-    setSearch(query);
-  }, [params]);
+  const query = params.get("q") || "";
+  const category = params.get("category") || "";
+  const occasion = params.get("occasion") || "";
+  const audience = (params.get("for") || "") as Audience | "";
+  const color = params.get("color") || "";
+  const sort = params.get("sort") || "popular";
+  const inStockOnly = params.get("stock") === "1";
 
-  useEffect(() => {
-    let cancelled = false;
+  const maxPrice = useMemo(() => Math.max(1000, ...products.map((product) => product.price)), [products]);
+  const priceCap = Number(params.get("max")) || maxPrice;
 
-    const loadProducts = async () => {
-      setLoading(true);
-      try {
-        const liveProducts = await fetchProducts();
-        if (!cancelled) setProducts(liveProducts);
-      } catch (error) {
-        if (!cancelled) {
-          toast.error("Could not load products", {
-            description: getErrorMessage(error) || "Please refresh and try again.",
-          });
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
+  useEffect(() => setSearchDraft(query), [query]);
 
-    loadProducts().catch(() => {
-      if (!cancelled) setLoading(false);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const categoryOptions = useMemo(() => Array.from(new Set(products.map((product) => product.category))), [products]);
-  const occasionOptions = useMemo(() => Array.from(new Set(products.map((product) => product.occasion))), [products]);
-
-  const toggleFilter = (arr: string[], val: string, setter: React.Dispatch<React.SetStateAction<string[]>>) => {
-    setter(arr.includes(val) ? arr.filter((v) => v !== val) : [...arr, val]);
+  const update = (key: string, value?: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
   };
+
+  // Debounce typing into the URL.
+  useEffect(() => {
+    const timer = setTimeout(() => searchDraft !== query && update("q", searchDraft.trim()), 300);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchDraft]);
+
+  const options = useMemo(() => {
+    const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort();
+    return {
+      categories: unique(products.map((product) => product.category)),
+      occasions: unique(products.map((product) => product.occasion)),
+      colors: unique(products.map((product) => product.color)),
+    };
+  }, [products]);
 
   const filtered = useMemo(() => {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     const result = products.filter((product) => {
-      if (product.price < priceRange[0] || product.price > priceRange[1]) return false;
-      if (selectedColors.length && !selectedColors.includes(product.color)) return false;
-      if (selectedCategories.length && !selectedCategories.includes(product.category)) return false;
-      if (selectedOccasions.length && !selectedOccasions.includes(product.occasion)) return false;
-      if (search && !`${product.name} ${product.category} ${product.color}`.toLowerCase().includes(search.toLowerCase())) return false;
+      if (category && product.category !== category) return false;
+      if (occasion && product.occasion !== occasion) return false;
+      if (audience && product.audience !== audience) return false;
+      if (color && product.color !== color) return false;
+      if (product.price > priceCap) return false;
+      if (inStockOnly && !isInStock(product)) return false;
+      if (terms.length) {
+        const haystack = `${product.name} ${product.category} ${product.occasion} ${product.color} ${product.description}`.toLowerCase();
+        if (!terms.every((term) => haystack.includes(term))) return false;
+      }
       return true;
     });
+    const sorters: Record<string, (a: Product, b: Product) => number> = {
+      popular: (a, b) => b.reviews - a.reviews,
+      new: (a, b) => Number(b.isNew) - Number(a.isNew) || b.reviews - a.reviews,
+      "price-asc": (a, b) => a.price - b.price,
+      "price-desc": (a, b) => b.price - a.price,
+      rating: (a, b) => b.rating - a.rating,
+    };
+    return result.sort(sorters[sort] || sorters.popular);
+  }, [products, category, occasion, audience, color, priceCap, inStockOnly, query, sort]);
 
-    switch (sortBy) {
-      case "price-low":
-        return [...result].sort((a, b) => a.price - b.price);
-      case "price-high":
-        return [...result].sort((a, b) => b.price - a.price);
-      case "rating":
-        return [...result].sort((a, b) => b.rating - a.rating);
-      default:
-        return [...result].sort((a, b) => b.reviews - a.reviews);
-    }
-  }, [priceRange, products, search, selectedCategories, selectedColors, selectedOccasions, sortBy]);
+  const activeFilters = [
+    query && { key: "q", label: `“${query}”` },
+    category && { key: "category", label: category },
+    occasion && { key: "occasion", label: occasion },
+    audience && { key: "for", label: AUDIENCE_LABELS[audience] },
+    color && { key: "color", label: color },
+    priceCap < maxPrice && { key: "max", label: `Under ${formatPrice(priceCap)}` },
+    inStockOnly && { key: "stock", label: "In stock" },
+  ].filter(Boolean) as { key: string; label: string }[];
 
-  const activeFilters = selectedColors.length + selectedCategories.length + selectedOccasions.length + (priceRange[0] > 0 || priceRange[1] < 30000 ? 1 : 0);
-
-  const clearAllFilters = () => {
-    setSelectedColors([]);
-    setSelectedCategories([]);
-    setSelectedOccasions([]);
-    setPriceRange([0, 30000]);
-    setSearch("");
-    setParams({});
+  const clearAll = () => {
+    setSearchDraft("");
+    setParams(sort !== "popular" ? { sort } : {}, { replace: true });
   };
 
-  const toggleFilters = () => {
-    if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      setMobileFiltersOpen((prev) => !prev);
-    } else {
-      setSidebarOpen(!sidebarOpen);
-    }
-  };
-
-  const filtersContent = (
-    <div className="space-y-6">
+  const refinePanel = (
+    <div className="space-y-7">
       <div>
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setParams(e.target.value ? { search: e.target.value } : {});
-          }}
-          placeholder="Search products..."
-          className="w-full bg-muted rounded-2xl px-4 py-2.5 text-sm outline-none focus:ring-2 ring-primary/30"
-        />
+        <p className="kicker mb-3">Category</p>
+        <div className="flex flex-wrap gap-2">
+          {options.categories.map((option) => (
+            <button key={option} onClick={() => update("category", category === option ? "" : option)} className={cn("chip", category === option && "chip-active")}>
+              {option}
+            </button>
+          ))}
+        </div>
       </div>
-
       <div>
-        <h3 className="font-display font-semibold text-sm mb-3">Price Range</h3>
+        <p className="kicker mb-3">Colour</p>
+        <div className="flex flex-wrap gap-2.5">
+          {options.colors.map((option) => (
+            <button
+              key={option}
+              onClick={() => update("color", color === option ? "" : option)}
+              title={option}
+              aria-label={option}
+              aria-pressed={color === option}
+              className={cn("h-9 w-9 rounded-full border-2 transition", color === option ? "scale-110 border-foreground" : "border-border hover:scale-105")}
+              style={{ background: colorSwatch(option) }}
+            />
+          ))}
+        </div>
+      </div>
+      <div>
+        <div className="mb-3 flex items-center justify-between">
+          <p className="kicker">Max price</p>
+          <span className="text-sm font-semibold">{formatPrice(priceCap)}</span>
+        </div>
         <input
           type="range"
-          min={0}
-          max={30000}
+          min={500}
+          max={maxPrice}
           step={500}
-          value={priceRange[1]}
-          onChange={(e) => setPriceRange([priceRange[0], Number(e.target.value)])}
-          className="w-full accent-primary"
+          value={Math.min(priceCap, maxPrice)}
+          onChange={(event) => update("max", Number(event.target.value) >= maxPrice ? "" : event.target.value)}
+          className="w-full accent-[hsl(var(--rose))]"
+          aria-label="Maximum price"
         />
-        <div className="flex justify-between text-xs text-muted-foreground mt-1">
-          <span>₹{priceRange[0].toLocaleString()}</span>
-          <span>₹{priceRange[1].toLocaleString()}</span>
-        </div>
       </div>
-
-      <div>
-        <h3 className="font-display font-semibold text-sm mb-3">Category</h3>
-        <div className="space-y-2">
-          {categoryOptions.map((category) => (
-            <label key={category} className="flex items-center gap-2 cursor-pointer text-sm">
-              <input
-                type="checkbox"
-                checked={selectedCategories.includes(category)}
-                onChange={() => toggleFilter(selectedCategories, category, setSelectedCategories)}
-                className="rounded accent-primary"
-              />
-              {category}
-            </label>
-          ))}
-        </div>
-      </div>
-
-      <div>
-        <h3 className="font-display font-semibold text-sm mb-3">Occasion</h3>
-        <div className="flex flex-wrap gap-2">
-          {occasionOptions.map((occasion) => (
-            <button
-              key={occasion}
-              onClick={() => toggleFilter(selectedOccasions, occasion, setSelectedOccasions)}
-              className={`px-3 py-1.5 rounded-full text-xs border transition-colors ${
-                selectedOccasions.includes(occasion) ? "gradient-maroon text-primary-foreground border-transparent" : "border-border hover:bg-muted"
-              }`}
-            >
-              {occasion}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div>
-        <h3 className="font-display font-semibold text-sm mb-3">Color</h3>
-        <div className="flex flex-wrap gap-2">
-          {colorOptions.map((color) => (
-            <button
-              key={color}
-              onClick={() => toggleFilter(selectedColors, color, setSelectedColors)}
-              className={`px-3 py-1.5 rounded-full text-xs border transition-colors ${
-                selectedColors.includes(color) ? "gradient-gold text-maroon-dark border-transparent font-bold" : "border-border hover:bg-muted"
-              }`}
-            >
-              {color}
-            </button>
-          ))}
-        </div>
-      </div>
+      <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-border p-4">
+        <span className="text-sm font-medium">Only show in-stock pieces</span>
+        <input type="checkbox" checked={inStockOnly} onChange={(event) => update("stock", event.target.checked ? "1" : "")} className="h-5 w-5 accent-[hsl(var(--rose))]" />
+      </label>
     </div>
   );
 
   return (
-    <div className="min-h-screen">
-      <div className="gradient-maroon py-10 sm:py-12">
-        <div className="container mx-auto px-4 text-center">
-          <h1 className="font-display text-3xl md:text-4xl font-bold text-primary-foreground mb-2">Our Collection</h1>
-          <p className="text-primary-foreground/70">Discover {products.length}+ live styles from the store</p>
+    <>
+      <PageHero
+        kicker="The collection"
+        title={
+          <>
+            Shop <span className="italic text-sheen">everything</span>
+          </>
+        }
+        description={isLoading ? "Loading the latest styles…" : `${products.length} styles across ${options.categories.length} collections — filter by mood, colour and budget.`}
+      />
+
+      {/* Sticky command bar */}
+      <div className="sticky top-[76px] z-30 sm:top-[84px]">
+        <div className="container py-3">
+          <div className="surface-strong flex flex-wrap items-center gap-2 !rounded-[1.75rem] p-2">
+            <label className="flex h-11 min-w-0 flex-1 basis-56 items-center gap-2 rounded-full bg-muted/60 px-4">
+              <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <input
+                value={searchDraft}
+                onChange={(event) => setSearchDraft(event.target.value)}
+                placeholder="Search the collection"
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/70"
+                aria-label="Search the collection"
+              />
+              {searchDraft && (
+                <button onClick={() => setSearchDraft("")} aria-label="Clear search">
+                  <X className="h-4 w-4 text-muted-foreground" />
+                </button>
+              )}
+            </label>
+            <div className="flex items-center gap-1 rounded-full bg-muted/60 p-1">
+              {[{ value: "", label: "All" }, ...AUDIENCES.map((value) => ({ value, label: AUDIENCE_LABELS[value] }))].map((option) => (
+                <button
+                  key={option.label}
+                  onClick={() => update("for", option.value)}
+                  className={cn("h-9 rounded-full px-3.5 text-xs font-semibold transition", audience === option.value ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <select value={sort} onChange={(event) => update("sort", event.target.value === "popular" ? "" : event.target.value)} className="input !h-11 !w-auto !rounded-full !bg-muted/60 !border-transparent text-xs font-semibold" aria-label="Sort">
+              {SORTS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <button onClick={() => setSheetOpen(true)} className="btn-primary !min-h-11">
+              <SlidersHorizontal className="h-4 w-4" /> Refine
+              {activeFilters.length > 0 && <span className="rounded-full bg-background/20 px-1.5 font-mono text-[10px]">{activeFilters.length}</span>}
+            </button>
+          </div>
         </div>
       </div>
 
-      <div className="container mx-auto px-4 py-8">
-        <div className="flex items-start justify-between mb-6 flex-col gap-4 sm:flex-row sm:items-center">
-          <div className="flex flex-wrap items-center gap-3">
-            <button onClick={toggleFilters} className="flex items-center gap-2 px-4 py-2 rounded-2xl border border-border hover:bg-muted text-sm transition-colors">
-              <SlidersHorizontal className="w-4 h-4" /> Filters {activeFilters > 0 && <span className="w-5 h-5 rounded-full gradient-gold text-[10px] font-bold flex items-center justify-center text-maroon-dark">{activeFilters}</span>}
+      <div className="container pb-10">
+        <div className="mb-6 flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
+          {options.occasions.map((option) => (
+            <button key={option} onClick={() => update("occasion", occasion === option ? "" : option)} className={cn("chip shrink-0", occasion === option && "chip-active")}>
+              {option}
             </button>
-            {activeFilters > 0 && <button onClick={clearAllFilters} className="text-xs text-destructive hover:underline">Clear All</button>}
-            <span className="text-sm text-muted-foreground">{loading ? "Loading..." : `${filtered.length} products`}</span>
-          </div>
-
-          <div className="flex w-full items-center gap-3 sm:w-auto">
-            <div className="flex items-center gap-1 text-sm">
-              <span className="text-muted-foreground">Sort:</span>
-              <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="max-w-[190px] bg-transparent outline-none font-medium cursor-pointer">
-                <option value="popularity">Popularity</option>
-                <option value="price-low">Price: Low to High</option>
-                <option value="price-high">Price: High to Low</option>
-                <option value="rating">Rating</option>
-              </select>
-            </div>
-          </div>
+          ))}
         </div>
 
-        <div className="flex flex-col lg:flex-row gap-8">
-          <AnimatePresence>
-            {sidebarOpen && (
-              <motion.aside
-                initial={{ width: 0, opacity: 0 }}
-                animate={{ width: 260, opacity: 1 }}
-                exit={{ width: 0, opacity: 0 }}
-                className="shrink-0 overflow-hidden hidden lg:block"
+        {activeFilters.length > 0 && (
+          <div className="mb-6 flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground">{filtered.length} results ·</span>
+            {activeFilters.map((filter) => (
+              <button
+                key={filter.key}
+                onClick={() => (filter.key === "q" ? setSearchDraft("") : update(filter.key, ""))}
+                className="chip !min-h-8 bg-muted/60"
               >
-                <div className="w-[260px]">
-                  {filtersContent}
-                </div>
-              </motion.aside>
-            )}
-          </AnimatePresence>
-
-          <div className="flex-1">
-            {loading ? (
-              <div className="text-center py-20 text-muted-foreground">Loading products...</div>
-            ) : filtered.length === 0 ? (
-              <div className="text-center py-20">
-                <div className="text-6xl mb-4">:</div>
-                <h3 className="font-display text-xl font-bold mb-2">No products found</h3>
-                <p className="text-muted-foreground text-sm mb-4">Try adjusting your filters or search</p>
-                <button onClick={clearAllFilters} className="btn-gold text-sm">Clear Filters</button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-                {filtered.map((product) => (
-                  <ProductCard key={String(product.id)} product={product} onQuickView={setQuickView} />
-                ))}
-              </div>
-            )}
+                {filter.label} <X className="h-3 w-3" />
+              </button>
+            ))}
+            <button onClick={clearAll} className="text-xs font-semibold text-rose hover:underline">
+              Clear all
+            </button>
           </div>
-        </div>
+        )}
+
+        {isError ? (
+          <EmptyState icon={<RefreshCw className="h-6 w-6" />} title="Couldn't load the collection" description="The store server didn't respond. Please try again." />
+        ) : !isLoading && filtered.length === 0 ? (
+          <div className="surface mx-auto max-w-lg px-6 py-14 text-center">
+            <h2 className="text-3xl">Nothing matches — yet</h2>
+            <p className="mt-2 text-sm text-muted-foreground">Try removing a filter, or ask the AI Stylist for ideas.</p>
+            <button onClick={clearAll} className="btn-primary mt-6">
+              Clear filters
+            </button>
+          </div>
+        ) : (
+          <ProductGrid products={filtered} loading={isLoading} onQuickView={setQuickView} skeletons={12} />
+        )}
+        {isError && (
+          <div className="mt-4 text-center">
+            <button onClick={() => void refetch()} className="btn-outline">
+              <RefreshCw className="h-4 w-4" /> Retry
+            </button>
+          </div>
+        )}
       </div>
 
       <AnimatePresence>
-        {mobileFiltersOpen && (
+        {sheetOpen && (
           <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 z-40 bg-foreground/40 backdrop-blur-sm lg:hidden"
-              onClick={() => setMobileFiltersOpen(false)}
-            />
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSheetOpen(false)} className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm" />
             <motion.aside
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
-              transition={{ type: "spring", stiffness: 260, damping: 26 }}
-              className="fixed right-0 top-0 z-50 h-full w-[88vw] max-w-[360px] bg-card border-l border-border p-4 sm:p-6 lg:hidden overflow-y-auto"
+              transition={{ type: "spring", stiffness: 300, damping: 32 }}
+              className="surface-strong fixed inset-y-2 right-2 z-[71] flex w-[min(420px,calc(100vw-1rem))] flex-col overflow-hidden"
+              aria-label="Refine results"
             >
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-display font-bold text-lg">Filters</h3>
-                <button onClick={() => setMobileFiltersOpen(false)} className="p-2 rounded-full hover:bg-muted" aria-label="Close filters">
-                  <X className="w-4 h-4" />
+              <div className="flex items-center justify-between border-b border-border px-6 py-4">
+                <h2 className="text-3xl">Refine</h2>
+                <button onClick={() => setSheetOpen(false)} className="btn-icon" aria-label="Close">
+                  <X className="h-5 w-5" />
                 </button>
               </div>
-              {filtersContent}
-              <div className="mt-6 flex gap-2">
-                <button onClick={clearAllFilters} className="flex-1 px-4 py-2 rounded-2xl border border-border text-sm">Clear</button>
-                <button onClick={() => setMobileFiltersOpen(false)} className="flex-1 btn-gold text-sm">Apply</button>
+              <div className="flex-1 overflow-y-auto p-6">{refinePanel}</div>
+              <div className="flex gap-2 border-t border-border p-4">
+                <button onClick={clearAll} className="btn-outline flex-1">
+                  Clear
+                </button>
+                <button onClick={() => setSheetOpen(false)} className="btn-primary flex-[2]">
+                  Show {filtered.length} results
+                </button>
               </div>
             </motion.aside>
           </>
         )}
       </AnimatePresence>
 
-      {quickView && <QuickPreviewModal product={quickView} onClose={() => setQuickView(null)} />}
-    </div>
+      <QuickViewModal product={quickView} onClose={() => setQuickView(null)} />
+    </>
   );
 };
 

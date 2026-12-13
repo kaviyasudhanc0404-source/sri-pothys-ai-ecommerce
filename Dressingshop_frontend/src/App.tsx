@@ -1,85 +1,80 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
-import { lazy, Suspense } from "react";
-import { Toaster as Sonner } from "@/components/ui/sonner";
-import { Toaster } from "@/components/ui/toaster";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { CartProvider } from "@/context/CartContext";
-import { WishlistProvider } from "@/context/WishlistContext";
-import { ThemeProvider } from "@/context/ThemeContext";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Toaster } from "@/components/ui/sonner";
+import { Spinner } from "@/components/ui/primitives";
+import { BareLayout, RequireAuth, ScrollToTop, SiteLayout } from "@/components/layout/AppShell";
 import { AuthProvider } from "@/context/AuthContext";
-import Navbar from "@/components/Navbar";
-import Footer from "@/components/Footer";
-import Chatbot from "@/components/Chatbot";
+import { CartProvider } from "@/context/CartContext";
+import { ThemeProvider } from "@/context/ThemeContext";
+import { WishlistProvider } from "@/context/WishlistContext";
+import { warmUpServer } from "@/services/api";
 
-const Index = lazy(() => import("./pages/Index"));
+const Home = lazy(() => import("./pages/Home"));
 const Products = lazy(() => import("./pages/Products"));
 const ProductDetail = lazy(() => import("./pages/ProductDetail"));
+const AIStylist = lazy(() => import("./pages/AIStylist"));
 const Cart = lazy(() => import("./pages/Cart"));
 const Checkout = lazy(() => import("./pages/Checkout"));
 const OrderSuccess = lazy(() => import("./pages/OrderSuccess"));
-const AIRecommendations = lazy(() => import("./pages/AIRecommendations"));
 const OrderHistory = lazy(() => import("./pages/OrderHistory"));
-const Profile = lazy(() => import("./pages/Profile"));
 const Wishlist = lazy(() => import("./pages/Wishlist"));
+const Profile = lazy(() => import("./pages/Profile"));
 const Admin = lazy(() => import("./pages/Admin"));
 const Login = lazy(() => import("./pages/Login"));
 const Signup = lazy(() => import("./pages/Signup"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
-const queryClient = new QueryClient();
-
-const Layout = ({ children, showNav = true }: { children: React.ReactNode; showNav?: boolean }) => (
-  <>
-    {showNav && <Navbar />}
-    {children}
-    {showNav && <Footer />}
-    <Chatbot />
-  </>
-);
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } },
+});
 
 const PageFallback = () => (
-  <div className="min-h-[60vh] flex items-center justify-center text-sm text-muted-foreground">
-    Loading...
+  <div className="flex min-h-[60vh] items-center justify-center text-muted-foreground">
+    <Spinner />
   </div>
 );
 
-const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <ThemeProvider>
-      <AuthProvider>
-        <CartProvider>
-          <WishlistProvider>
-            <TooltipProvider>
+const site = (page: JSX.Element) => <SiteLayout>{page}</SiteLayout>;
+const member = (page: JSX.Element) => <SiteLayout><RequireAuth>{page}</RequireAuth></SiteLayout>;
+
+const App = () => {
+  useEffect(warmUpServer, []);
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
+        <AuthProvider>
+          <CartProvider>
+            <WishlistProvider>
               <Toaster />
-              <Sonner />
               <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+                <ScrollToTop />
                 <Suspense fallback={<PageFallback />}>
                   <Routes>
-                    <Route path="/" element={<Layout><Index /></Layout>} />
-                    <Route path="/products" element={<Layout><Products /></Layout>} />
-                    <Route path="/products/:id" element={<Layout><ProductDetail /></Layout>} />
-                    <Route path="/cart" element={<Layout><Cart /></Layout>} />
-                    <Route path="/checkout" element={<Layout><Checkout /></Layout>} />
-                    <Route path="/order-success" element={<Layout><OrderSuccess /></Layout>} />
-                    <Route path="/ai-stylist" element={<Layout><AIRecommendations /></Layout>} />
-                    <Route path="/orders" element={<Layout><OrderHistory /></Layout>} />
-                    <Route path="/profile" element={<Layout><Profile /></Layout>} />
-                    <Route path="/wishlist" element={<Layout><Wishlist /></Layout>} />
-                    <Route path="/admin" element={<Layout showNav={false}><Admin /></Layout>} />
-                    <Route path="/login" element={<Layout showNav={false}><Login /></Layout>} />
-                    <Route path="/signup" element={<Layout showNav={false}><Signup /></Layout>} />
-                    <Route path="/hybridaction/*" element={null} />
-                    <Route path="*" element={<Layout><NotFound /></Layout>} />
+                    <Route path="/" element={site(<Home />)} />
+                    <Route path="/products" element={site(<Products />)} />
+                    <Route path="/products/:id" element={site(<ProductDetail />)} />
+                    <Route path="/ai-stylist" element={site(<AIStylist />)} />
+                    <Route path="/cart" element={member(<Cart />)} />
+                    <Route path="/checkout" element={member(<Checkout />)} />
+                    <Route path="/order-success" element={member(<OrderSuccess />)} />
+                    <Route path="/orders" element={member(<OrderHistory />)} />
+                    <Route path="/wishlist" element={member(<Wishlist />)} />
+                    <Route path="/profile" element={member(<Profile />)} />
+                    <Route path="/admin" element={<BareLayout><RequireAuth admin><Admin /></RequireAuth></BareLayout>} />
+                    <Route path="/login" element={<BareLayout><Login /></BareLayout>} />
+                    <Route path="/signup" element={<BareLayout><Signup /></BareLayout>} />
+                    <Route path="*" element={site(<NotFound />)} />
                   </Routes>
                 </Suspense>
               </BrowserRouter>
-            </TooltipProvider>
-          </WishlistProvider>
-        </CartProvider>
-      </AuthProvider>
-    </ThemeProvider>
-  </QueryClientProvider>
-);
+            </WishlistProvider>
+          </CartProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+};
 
 export default App;

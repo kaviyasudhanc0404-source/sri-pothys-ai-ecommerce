@@ -215,7 +215,16 @@ const seedProducts = async () => {
   try {
     await connectDB();
 
-    await Product.deleteMany({});
+    // Never wipe a live catalogue by accident: replacing existing products needs an explicit --reset.
+    const existing = await Product.countDocuments();
+    if (existing > 0 && !process.argv.includes("--reset")) {
+      console.log(`The catalogue already has ${existing} products, so nothing was changed.`);
+      console.log("To DELETE them all and load the demo products instead, run: npm run seed -- --reset");
+      await disconnectDB();
+      process.exit(0);
+    }
+
+    if (existing > 0) await Product.deleteMany({});
     const result = await Product.insertMany(products);
 
     console.log(`Seeded ${result.length} products successfully`);

@@ -1,91 +1,60 @@
 import mongoose from "mongoose";
 
-const DEFAULT_LOCAL_URI = "mongodb://127.0.0.1:27017/dressingshop";
+const MAX_RETRY_DELAY_MS = 30000;
 
-const parseBoolean = (value) => {
-  if (typeof value !== "string") return false;
-  return ["1", "true", "yes", "y", "on"].includes(value.trim().toLowerCase());
-};
+const looksLikePlaceholderUri = (uri) => /[<>\s]/.test(uri || "");
 
-const looksLikePlaceholderUri = (uri) => {
-  if (!uri) return false;
-  return /[<>\s]/.test(uri);
-};
+export const isDbReady = () => mongoose.connection.readyState === 1;
 
-const isSrvDnsTxtBlockedError = (error) => {
-  const message = String(error?.message || "");
-  return error?.code === "EREFUSED" && (error?.syscall === "queryTxt" || message.includes("queryTxt"));
-};
-
-const connectOnce = async (uri, label) => {
-  const serverSelectionTimeoutMS = Number(process.env.MONGOOSE_SERVER_SELECTION_TIMEOUT_MS || 10000);
-  const connectTimeoutMS = Number(process.env.MONGOOSE_CONNECT_TIMEOUT_MS || 10000);
+const connectOnce = async (uri) => {
   const dbName = process.env.MONGODB_DB_NAME;
 
   await mongoose.connect(uri, {
-    serverSelectionTimeoutMS,
-    connectTimeoutMS,
+    serverSelectionTimeoutMS: Number(process.env.MONGOOSE_SERVER_SELECTION_TIMEOUT_MS || 15000),
+    connectTimeoutMS: Number(process.env.MONGOOSE_CONNECT_TIMEOUT_MS || 15000),
     socketTimeoutMS: 45000,
     ...(dbName ? { dbName } : {}),
   });
 
-  console.log(`MongoDB connected (${label}) to ${mongoose.connection.host}/${mongoose.connection.name}`);
+  console.log(`MongoDB connected to ${mongoose.connection.host}/${mongoose.connection.name}`);
 };
 
-export const connectDB = async () => {
-  try {
-    // Fail fast if DB isn't reachable (prevents 10s "buffering timed out" errors)
-    mongoose.set("bufferCommands", false);
+/**
+ * Connects to MongoDB. With retry=true (the web server) it keeps retrying with backoff
+ * instead of exiting, so the HTTP server stays up and answers with a clear 503
+ * while the database is unreachable. Scripts use retry=false and fail fast.
+ */
+export const connectDB = async ({ retry = false } = {}) => {
+  mongoose.set("bufferCommands", false);
+  mongoose.set("strictQuery", true);
 
-    const primaryUri = process.env.MONGODB_URI;
-    const allowFallback = parseBoolean(process.env.MONGODB_ALLOW_FALLBACK);
-    const fallbackUri = allowFallback ? process.env.MONGODB_URI_FALLBACK || DEFAULT_LOCAL_URI : undefined;
+  const uri = process.env.MONGODB_URI;
 
-    if (!primaryUri) {
-      console.error(
-        "MONGODB_URI is not configured. This backend is set to require MongoDB Atlas (or another remote MongoDB) and will not fall back to local by default."
-      );
-      console.error(
-        "Set MONGODB_URI to your Atlas connection string. If you *really* want local fallback, set MONGODB_ALLOW_FALLBACK=true and MONGODB_URI_FALLBACK."
-      );
-      process.exit(1);
-    }
+  if (!uri) throw new Error("MONGODB_URI is not configured.");
+  if (looksLikePlaceholderUri(uri)) {
+    throw new Error(
+      "MONGODB_URI looks invalid (contains spaces or <> placeholders). URL-encode special characters in the password (e.g. @ -> %40)."
+    );
+  }
 
-    if (looksLikePlaceholderUri(primaryUri)) {
-      console.error("MONGODB_URI looks invalid (contains spaces or <> placeholders).");
-      console.error(
-        "If your Atlas password contains special characters (like @, :, /, ?), it must be URL-encoded (e.g. @ -> %40)."
-      );
-      process.exit(1);
-    }
-
+  let attempt = 0;
+  for (;;) {
     try {
-      await connectOnce(primaryUri, "primary");
+      await connectOnce(uri);
       return;
-    } catch (primaryError) {
-      console.error("MongoDB primary connection failed:", primaryError);
-
-      if (isSrvDnsTxtBlockedError(primaryError)) {
-        console.error(
-          "MongoDB Atlas SRV DNS lookup failed (queryTxt EREFUSED). This usually means your DNS/network blocks SRV/TXT lookups. " +
-            "Fix by using a non-SRV connection string (mongodb://...) or switch DNS, or use a local MongoDB instance."
-        );
+    } catch (error) {
+      attempt += 1;
+      console.error(`MongoDB connection attempt ${attempt} failed: ${error.message}`);
+      if (error?.code === "EREFUSED" && String(error?.message).includes("queryTxt")) {
+        console.error("SRV DNS lookup was refused. Use the standard (non-SRV) mongodb:// connection string or another DNS.");
       }
-
-      if (fallbackUri && fallbackUri !== primaryUri) {
-        console.warn("Primary MongoDB connection failed. Trying fallback URI...");
-        await connectOnce(fallbackUri, "fallback");
-        return;
+      if (!retry) throw error;
+      if (attempt === 1) {
+        console.error("If this runs on Render, allow its outbound IPs (or 0.0.0.0/0) in MongoDB Atlas > Network Access.");
       }
-
-      console.error(
-        "Not falling back to local MongoDB. To allow fallback, set MONGODB_ALLOW_FALLBACK=true and provide MONGODB_URI_FALLBACK."
-      );
-      throw primaryError;
+      const delay = Math.min(MAX_RETRY_DELAY_MS, 2000 * 2 ** Math.min(attempt, 4));
+      await new Promise((resolve) => setTimeout(resolve, delay));
     }
-  } catch (error) {
-    console.error("MongoDB connection error:", error);
-    process.exit(1);
   }
 };
 

@@ -1,152 +1,151 @@
-import React from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { motion } from "framer-motion";
-import { Heart, ShoppingBag, Eye, Star } from "lucide-react";
-import { Product } from "@/data/products";
-import { useCart } from "@/context/CartContext";
-import { useWishlist } from "@/context/WishlistContext";
-import { useAuth } from "@/context/AuthContext";
-import { toast } from "sonner";
-import { getFallbackProductImage, resolveProductImage } from "@/services/productImage";
-import { getErrorMessage } from "@/lib/utils";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { Eye, Heart, Plus } from "lucide-react";
+import { SmartImage, Stars } from "@/components/ui/primitives";
+import { useShopActions } from "@/hooks/useShopActions";
+import { isInStock } from "@/services/catalog";
+import { cn, discountPercent, formatPrice, trackSpotlight } from "@/lib/utils";
+import type { Product } from "@/types";
 
 interface ProductCardProps {
   product: Product;
   onQuickView?: (product: Product) => void;
+  /** Optional line shown under the name, e.g. the AI Stylist's reason. */
+  note?: string;
+  className?: string;
 }
 
-const ProductCard = ({ product, onQuickView }: ProductCardProps) => {
-  const { addToCart } = useCart();
-  const { toggleWishlist, isInWishlist } = useWishlist();
-  const { isAuthenticated } = useAuth();
-  const navigate = useNavigate();
-  const discount = Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100);
-  const wishlisted = isInWishlist(product.id);
-  const displayImage = resolveProductImage(product);
+const ProductCard = ({ product, onQuickView, note, className }: ProductCardProps) => {
+  const { addToBag, toggleSaved, isSaved } = useShopActions();
+  const [adding, setAdding] = useState(false);
+  const saved = isSaved(product.id);
+  const discount = discountPercent(product.price, product.originalPrice);
+  const inStock = isInStock(product);
 
-  const handleAddToCart = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    if (!isAuthenticated) {
-      toast.error("Login Required", {
-        description: "Please login to add items to cart",
-        action: {
-          label: "Login",
-          onClick: () => navigate("/login"),
-        },
-      });
-      return;
-    }
-    try {
-      await addToCart(product);
-      toast.success("Added to Cart", {
-        description: `${product.name} has been added to your cart`,
-      });
-    } catch (error) {
-      toast.error("Could not add to cart", {
-        description: getErrorMessage(error) || "Please try again.",
-      });
-    }
+  const stop = (event: React.MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
   };
 
-  const handleToggleWishlist = (e: React.MouseEvent) => {
-    e.preventDefault();
-    if (!isAuthenticated) {
-      toast.error("Login Required", {
-        description: "Please login to add items to wishlist",
-        action: {
-          label: "Login",
-          onClick: () => navigate("/login"),
-        },
-      });
-      return;
-    }
-    toggleWishlist(product);
-    toast.success(wishlisted ? "Removed from Wishlist" : "Added to Wishlist", {
-      description: wishlisted ? `${product.name} removed from wishlist` : `${product.name} added to wishlist`,
-    });
+  const quickAdd = async (event: React.MouseEvent) => {
+    stop(event);
+    if (product.size.length > 1 && onQuickView) return onQuickView(product);
+    setAdding(true);
+    await addToBag(product);
+    setAdding(false);
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true }}
-      className="group glass-card rounded-2xl overflow-hidden hover:shadow-gold transition-all duration-500 h-full flex flex-col"
+    <Link
+      to={`/products/${product.id}`}
+      onMouseMove={trackSpotlight}
+      className={cn("spotlight group flex h-full flex-col rounded-[1.75rem] p-1.5 transition-colors hover:bg-card/60", className)}
     >
-      {/* Image */}
-      <div className="relative aspect-[3/4] overflow-hidden">
-        <img
-          src={displayImage}
+      <div className="relative aspect-[3/4] overflow-hidden rounded-[1.4rem] bg-muted">
+        <SmartImage
+          src={product.image}
           alt={product.name}
-          onError={(event) => {
-            event.currentTarget.onerror = null;
-            event.currentTarget.src = getFallbackProductImage(product);
-          }}
-          className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+          className={cn("h-full w-full object-cover group-hover:scale-[1.06]", !inStock && "grayscale")}
         />
-        {/* Overlay */}
-        <div className="absolute inset-0 bg-gradient-to-t from-foreground/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+        <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent opacity-0 transition-opacity duration-500 group-hover:opacity-100" />
 
-        {/* Badges */}
-        <div className="absolute top-3 left-3 flex flex-col gap-1.5">
-          {product.badge && (
-            <span className="px-2.5 py-1 rounded-full gradient-gold text-[10px] font-bold uppercase tracking-wider text-maroon-dark">
-              {product.badge}
-            </span>
-          )}
-          {product.isNew && (
-            <span className="px-2.5 py-1 rounded-full gradient-maroon text-[10px] font-bold uppercase tracking-wider text-primary-foreground">
-              New
-            </span>
-          )}
-          {discount > 0 && (
-            <span className="px-2.5 py-1 rounded-full bg-destructive text-[10px] font-bold text-destructive-foreground">
-              -{discount}%
-            </span>
-          )}
+        <div className="absolute left-3 top-3 flex flex-col items-start gap-1.5 font-mono text-[10px] uppercase tracking-wider">
+          {!inStock && <span className="rounded-full bg-black/70 px-2.5 py-1 text-white backdrop-blur">Sold out</span>}
+          {inStock && product.isNew && <span className="rounded-full bg-white/85 px-2.5 py-1 text-black backdrop-blur">New</span>}
+          {inStock && discount > 0 && <span className="rounded-full bg-black/55 px-2.5 py-1 text-white backdrop-blur">−{discount}%</span>}
         </div>
 
-        {/* Wishlist */}
         <button
-          onClick={handleToggleWishlist}
-          className="absolute top-3 right-3 w-10 h-10 md:w-9 md:h-9 rounded-full bg-card/80 backdrop-blur-sm flex items-center justify-center transition-all hover:scale-110"
+          type="button"
+          onClick={(event) => {
+            stop(event);
+            void toggleSaved(product);
+          }}
+          className="absolute right-3 top-3 z-[2] flex h-10 w-10 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-md transition hover:scale-110 hover:bg-black/55"
+          aria-label={saved ? "Remove from wishlist" : "Save to wishlist"}
+          aria-pressed={saved}
         >
-          <Heart className={`w-4 h-4 transition-colors ${wishlisted ? "fill-destructive text-destructive" : "text-foreground"}`} />
+          <Heart className={cn("h-[18px] w-[18px]", saved && "fill-rose text-rose")} />
         </button>
 
-        {/* Hover Actions */}
-        <div className="absolute bottom-3 left-3 right-3 flex gap-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-all duration-300 translate-y-0 md:translate-y-4 md:group-hover:translate-y-0">
-          <button
-            onClick={handleAddToCart}
-            className="flex-1 btn-gold min-h-10 text-xs py-2 px-3 flex items-center justify-center gap-1.5"
-          >
-            <ShoppingBag className="w-3.5 h-3.5" /> Add to Cart
-          </button>
-          <button
-            onClick={(e) => { e.preventDefault(); onQuickView?.(product); }}
-            className="w-10 h-10 shrink-0 rounded-2xl bg-card/90 backdrop-blur-sm flex items-center justify-center hover:bg-card transition-colors"
-          >
-            <Eye className="w-4 h-4" />
-          </button>
+        <div className="absolute inset-x-3 bottom-3 z-[2] flex items-center justify-end gap-2 md:translate-y-3 md:opacity-0 md:transition md:duration-300 md:group-hover:translate-y-0 md:group-hover:opacity-100">
+          {onQuickView && (
+            <button
+              type="button"
+              onClick={(event) => {
+                stop(event);
+                onQuickView(product);
+              }}
+              className="hidden h-10 flex-1 items-center justify-center gap-2 rounded-full bg-white/90 text-xs font-semibold text-black backdrop-blur md:flex"
+            >
+              <Eye className="h-4 w-4" /> Quick view
+            </button>
+          )}
+          {inStock && (
+            <button
+              type="button"
+              onClick={quickAdd}
+              disabled={adding}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-sheen text-white shadow-lg animate-sheen transition hover:scale-105 disabled:opacity-70"
+              aria-label={`Add ${product.name} to bag`}
+            >
+              <Plus className={cn("h-5 w-5", adding && "animate-spin")} />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Info */}
-      <Link to={`/products/${product.id}`} className="block p-3.5 sm:p-4 flex-1">
-        <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">{product.category}</p>
-        <h3 className="font-display font-semibold text-sm leading-tight mb-2 line-clamp-2">{product.name}</h3>
-        <div className="flex items-center gap-1 mb-2">
-          <Star className="w-3 h-3 fill-gold text-gold" />
-          <span className="text-xs font-medium">{product.rating}</span>
-          <span className="text-[10px] text-muted-foreground">({product.reviews})</span>
+      <div className="flex flex-1 flex-col px-2 pb-2 pt-3.5">
+        <p className="kicker truncate !text-[10px]">
+          {product.category} · {product.occasion}
+        </p>
+        <h3 className="mt-1.5 line-clamp-2 font-sans text-sm font-semibold leading-snug">{product.name}</h3>
+        {note && <p className="mt-1.5 line-clamp-2 text-xs text-aqua">✦ {note}</p>}
+        <div className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-3">
+          <div className="flex items-baseline gap-2">
+            <span className="text-base font-bold">{formatPrice(product.price)}</span>
+            {discount > 0 && <span className="text-xs text-muted-foreground line-through">{formatPrice(product.originalPrice)}</span>}
+          </div>
+          {product.reviews > 0 && (
+            <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              <Stars value={product.rating} className="[&_svg]:h-3 [&_svg]:w-3" /> {product.rating.toFixed(1)}
+            </span>
+          )}
         </div>
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span className="font-bold text-sm sm:text-base">₹{product.price.toLocaleString()}</span>
-          <span className="text-[11px] sm:text-xs text-muted-foreground line-through">₹{product.originalPrice.toLocaleString()}</span>
-        </div>
-      </Link>
-    </motion.div>
+      </div>
+    </Link>
   );
 };
+
+export const ProductCardSkeleton = () => (
+  <div className="p-1.5">
+    <div className="skeleton aspect-[3/4] !rounded-[1.4rem]" />
+    <div className="space-y-2 px-2 pt-4">
+      <div className="skeleton h-2.5 w-1/3" />
+      <div className="skeleton h-3.5 w-4/5" />
+      <div className="skeleton h-4 w-1/4" />
+    </div>
+  </div>
+);
+
+export const ProductGrid = ({
+  products,
+  loading,
+  onQuickView,
+  skeletons = 8,
+  className,
+}: {
+  products: Product[];
+  loading?: boolean;
+  onQuickView?: (product: Product) => void;
+  skeletons?: number;
+  className?: string;
+}) => (
+  <div className={cn("grid grid-cols-2 gap-x-2 gap-y-6 sm:gap-x-3 md:grid-cols-3 xl:grid-cols-4", className)}>
+    {loading
+      ? Array.from({ length: skeletons }, (_, index) => <ProductCardSkeleton key={index} />)
+      : products.map((product) => <ProductCard key={product.id} product={product} onQuickView={onQuickView} />)}
+  </div>
+);
 
 export default ProductCard;

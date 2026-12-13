@@ -1,470 +1,477 @@
-import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Upload, Sparkles, Camera, X, Loader2 } from "lucide-react";
-import ProductCard from "@/components/ProductCard";
-import { products, Product } from "@/data/products";
-import { analyzeImage, ImageAnalysis } from "@/services/tensorflowStylist";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { AlertTriangle, Camera, ImagePlus, Info, Lightbulb, RefreshCw, ScanLine, Shirt, Sparkles, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
-import { getErrorMessage } from "@/lib/utils";
+import ProductCard from "@/components/ProductCard";
+import QuickViewModal from "@/components/QuickViewModal";
+import { PageHero, Spinner } from "@/components/ui/primitives";
+import { apiRequest } from "@/services/api";
+import { AUDIENCE_LABELS, normalizeProduct, OCCASIONS, type ApiProduct } from "@/services/catalog";
+import { compressImage, extractPalette } from "@/lib/image";
+import { cn, colorSwatch, formatPrice, getErrorMessage } from "@/lib/utils";
+import type { Audience, Product } from "@/types";
 
-const AIRecommendations = () => {
-  const [uploadedImage, setUploadedImage] = useState<string | null>(null);
-  const [analyzing, setAnalyzing] = useState(false);
-  const [results, setResults] = useState<Product[] | null>(null);
-  const [analysis, setAnalysis] = useState<ImageAnalysis | null>(null);
-  const [baseAnalysis, setBaseAnalysis] = useState<ImageAnalysis | null>(null);
-  const [refineForm, setRefineForm] = useState({
-    gender: "unisex",
-    occasion: "Casual",
-    fashionCategory: "unknown",
-  });
-  const [dragOver, setDragOver] = useState(false);
+type Analysis = {
+  isOutfitPhoto: boolean;
+  collection: Audience;
+  garments: string[];
+  style: string;
+  occasion: string;
+  detectedColors: string[];
+  recommendedColors: string[];
+  summary: string;
+  tips: string[];
+};
 
-  const resetUploadState = () => {
-    setUploadedImage(null);
-    setResults(null);
-    setAnalysis(null);
-  };
+type StylistResponse = {
+  source: "ai" | "fallback";
+  notice?: string;
+  analysis: Analysis;
+  recommendations: Array<{ product: ApiProduct; reason: string; aiPick: boolean }>;
+};
 
-  const handleFile = async (file: File) => {
-    if (!file.type.startsWith("image/")) {
-      toast.error("Please upload a valid image file");
-      return;
-    }
+type Result = Omit<StylistResponse, "recommendations"> & { picks: Array<{ product: Product; reason: string; aiPick: boolean }> };
 
-    const reader = new FileReader();
+const AUDIENCES: Audience[] = ["any", "women", "men", "kids"];
+const BUDGETS = [0, 2000, 5000, 10000, 25000];
+const SCAN_STEPS = ["Reading the silhouette", "Mapping your colours", "Understanding the occasion", "Matching our collection"];
+const MAX_FILE_BYTES = 15 * 1024 * 1024;
 
-    reader.onerror = () => {
-      setAnalyzing(false);
-      toast.error("Could not read image", {
-        description: "Please try another image file.",
-      });
-    };
+/** Live camera for laptops; phones use the native camera through the file input. */
+const CameraSheet = ({ onCapture, onClose }: { onCapture: (file: File) => void; onClose: () => void }) => {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [error, setError] = useState("");
 
-    reader.onload = async (event) => {
-      const imageDataUrl = event.target?.result;
-      if (typeof imageDataUrl !== "string") {
-        setAnalyzing(false);
-        toast.error("Could not read image", {
-          description: "Please try another image file.",
-        });
-        return;
-      }
-
-      setUploadedImage(imageDataUrl);
-      setResults(null);
-      setAnalysis(null);
-      setAnalyzing(true);
-
-      try {
-        toast.info("Analyzing your image with browser AI...", { duration: 2000 });
-        const analysisResult = await analyzeImage(file);
-        const recommendations = filterProductsByAnalysis(analysisResult);
-
-        setAnalysis(analysisResult);
-        setBaseAnalysis(analysisResult);
-        setRefineForm({
-          gender: analysisResult.gender,
-          occasion: analysisResult.occasion,
-          fashionCategory: analysisResult.fashionCategory,
-        });
-        setResults(recommendations);
-
-        toast.success(`Found ${recommendations.length} matching outfits`, {
-          description: `${analysisResult.fashionCategory.replace("-", " ")} | ${analysisResult.occasion}`,
-        });
-      } catch (error) {
-        setAnalysis(null);
-        setResults(null);
-        toast.error("Analysis Failed", {
-          description: getErrorMessage(error) || "Please try uploading a different image.",
-        });
-      } finally {
-        setAnalyzing(false);
-      }
-    };
-
-    reader.readAsDataURL(file);
-  };
-
-  const filterProductsByAnalysis = (result: ImageAnalysis): Product[] => {
-    let filteredProducts = products;
-
-    if (result.gender === "male") {
-      filteredProducts = filteredProducts.filter((product) => product.gender === "male" || product.gender === "unisex");
-    } else if (result.gender === "female") {
-      filteredProducts = filteredProducts.filter((product) => product.gender === "female" || product.gender === "unisex");
-    }
-
-    const preferredColors = getPreferredColors(result.skinTone);
-
-    return filteredProducts
-      .map((product) => {
-        let score = 0;
-
-        if (result.gender !== "unisex" && product.gender === result.gender) score += 10;
-        if (colorMatches(product.color, result.detectedColors)) score += 8;
-        if (preferredColors.length && preferredColors.some((color) => normalizeColor(product.color) === color)) score += 4;
-        if (product.occasion.toLowerCase() === result.occasion.toLowerCase()) score += 3;
-        if (matchesFashionCategory(product, result.fashionCategory)) score += 3;
-        if (result.labels.some((label) => product.name.toLowerCase().includes(label) || product.category.toLowerCase().includes(label))) score += 2;
-        if (product.isNew) score += 1;
-        if (product.badge) score += 1;
-
-        return { product, score };
+  useEffect(() => {
+    let stream: MediaStream | undefined;
+    navigator.mediaDevices
+      ?.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 } }, audio: false })
+      .then((media) => {
+        stream = media;
+        if (videoRef.current) videoRef.current.srcObject = media;
       })
-      .sort((left, right) => right.score - left.score)
-      .slice(0, 12)
-      .map(({ product }) => product);
+      .catch(() => setError("Camera access was blocked. Allow it in your browser, or upload a photo instead."));
+    return () => stream?.getTracks().forEach((track) => track.stop());
+  }, []);
+
+  const capture = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.translate(canvas.width, 0);
+    context.scale(-1, 1);
+    context.drawImage(video, 0, 0);
+    canvas.toBlob((blob) => blob && onCapture(new File([blob], "camera.jpg", { type: "image/jpeg" })), "image/jpeg", 0.9);
   };
 
-  const applyRefinement = () => {
-    if (!baseAnalysis) return;
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4 backdrop-blur" role="dialog" aria-modal="true" aria-label="Camera">
+      <div className="surface-strong w-full max-w-lg overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3">
+          <p className="kicker">Live camera</p>
+          <button onClick={onClose} className="btn-icon" aria-label="Close camera">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <div className="relative aspect-[3/4] bg-black sm:aspect-video">
+          {error ? (
+            <p className="absolute inset-0 flex items-center justify-center p-8 text-center text-sm text-white/80">{error}</p>
+          ) : (
+            <video ref={videoRef} autoPlay playsInline muted className="h-full w-full -scale-x-100 object-cover" />
+          )}
+          <div className="pointer-events-none absolute inset-6 rounded-3xl border border-white/30" />
+        </div>
+        <div className="flex justify-center p-4">
+          <button onClick={capture} disabled={Boolean(error)} className="btn-sheen">
+            <Camera className="h-4 w-4" /> Capture
+          </button>
+        </div>
+      </div>
+    </motion.div>
+  );
+};
 
-    const next: ImageAnalysis = {
-      ...baseAnalysis,
-      gender: refineForm.gender as ImageAnalysis["gender"],
-      occasion: refineForm.occasion,
-      fashionCategory: refineForm.fashionCategory as ImageAnalysis["fashionCategory"],
-      isLowConfidence: false,
-      description: "Recommendations refined based on your selection.",
-    };
+const Swatches = ({ title, colors }: { title: string; colors: string[] }) =>
+  colors.length ? (
+    <div>
+      <p className="kicker mb-3">{title}</p>
+      <div className="flex flex-wrap gap-2">
+        {colors.map((color) => (
+          <span key={color} className="chip !min-h-8 capitalize">
+            <span className="h-3.5 w-3.5 rounded-full border border-border" style={{ background: colorSwatch(color) }} />
+            {color}
+          </span>
+        ))}
+      </div>
+    </div>
+  ) : null;
 
-    setAnalysis(next);
-    setResults(filterProductsByAnalysis(next));
+const AIStylist = () => {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const [image, setImage] = useState("");
+  const [palette, setPalette] = useState<string[]>([]);
+  const [preparing, setPreparing] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [audience, setAudience] = useState<Audience>("any");
+  const [occasion, setOccasion] = useState("");
+  const [budget, setBudget] = useState(0);
+  const [notes, setNotes] = useState("");
+  const [analyzing, setAnalyzing] = useState(false);
+  const [step, setStep] = useState(0);
+  const [result, setResult] = useState<Result | null>(null);
+  const [error, setError] = useState("");
+  const [quickView, setQuickView] = useState<Product | null>(null);
+
+  useEffect(() => {
+    if (!analyzing) return;
+    setStep(0);
+    const timer = setInterval(() => setStep((value) => Math.min(value + 1, SCAN_STEPS.length - 1)), 1800);
+    return () => clearInterval(timer);
+  }, [analyzing]);
+
+  const loadFile = useCallback(async (file?: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return toast.error("Please choose an image file (JPG, PNG or WEBP).");
+    if (file.size > MAX_FILE_BYTES) return toast.error("That photo is over 15 MB — please choose a smaller one.");
+    setPreparing(true);
+    setError("");
+    setResult(null);
+    try {
+      const dataUrl = await compressImage(file);
+      setImage(dataUrl);
+      setPalette(await extractPalette(dataUrl).catch(() => []));
+    } catch (err) {
+      toast.error(getErrorMessage(err, "This image could not be opened."));
+    } finally {
+      setPreparing(false);
+    }
+  }, []);
+
+  const onInput = (event: ChangeEvent<HTMLInputElement>) => {
+    void loadFile(event.target.files?.[0]);
+    event.target.value = "";
   };
 
-  const resetRefinement = () => {
-    if (!baseAnalysis) return;
-    setAnalysis(baseAnalysis);
-    setResults(filterProductsByAnalysis(baseAnalysis));
-    setRefineForm({
-      gender: baseAnalysis.gender,
-      occasion: baseAnalysis.occasion,
-      fashionCategory: baseAnalysis.fashionCategory,
-    });
-  };
-
-  const onDrop = (event: React.DragEvent) => {
+  const onDrop = (event: DragEvent) => {
     event.preventDefault();
-    setDragOver(false);
-    const file = event.dataTransfer.files[0];
+    setDragging(false);
+    void loadFile(event.dataTransfer.files?.[0]);
+  };
 
-    if (file?.type.startsWith("image/")) {
-      handleFile(file);
+  const openCamera = () => {
+    // Phones and tablets get the native camera (better quality, no permission prompt loop).
+    const touch = window.matchMedia("(pointer: coarse)").matches;
+    if (touch || !navigator.mediaDevices?.getUserMedia) {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/*";
+      input.setAttribute("capture", "user");
+      input.onchange = () => void loadFile(input.files?.[0]);
+      input.click();
+    } else setCameraOpen(true);
+  };
+
+  const reset = () => {
+    setImage("");
+    setPalette([]);
+    setResult(null);
+    setError("");
+  };
+
+  const analyze = async () => {
+    if (!image) return;
+    setAnalyzing(true);
+    setError("");
+    setResult(null);
+    try {
+      const data = await apiRequest<StylistResponse>("/ai/stylist", {
+        method: "POST",
+        timeoutMs: 100000,
+        body: { image, palette, preferences: { audience, occasion: occasion || undefined, budget: budget || undefined, notes: notes.trim() || undefined } },
+      });
+      const { recommendations, ...rest } = data;
+      setResult({ ...rest, picks: recommendations.map((entry) => ({ ...entry, product: normalizeProduct(entry.product) })) });
+      requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    } catch (err) {
+      setError(getErrorMessage(err, "The stylist couldn't analyse this photo. Please try again."));
+    } finally {
+      setAnalyzing(false);
     }
   };
 
   return (
-    <div className="min-h-screen">
-      <div className="gradient-hero py-12 sm:py-16 relative overflow-hidden">
-        <div className="container mx-auto px-4 text-center relative z-10">
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary-foreground/10 backdrop-blur-sm border border-primary-foreground/20 mb-4">
-              <Sparkles className="w-4 h-4 text-gold" />
-              <span className="text-sm text-primary-foreground">AI Style Assistant</span>
-            </div>
-            <h1 className="font-display text-3xl sm:text-4xl md:text-5xl font-bold text-primary-foreground mb-4">Find Your Perfect Outfit</h1>
-            <p className="text-primary-foreground/70 max-w-lg mx-auto">
-              Upload your photo and we will analyze the image locally, then suggest outfits that match your style.
-            </p>
-          </motion.div>
-        </div>
-      </div>
+    <>
+      <PageHero
+        kicker="AI Stylist · Vision"
+        title={
+          <>
+            Your photo in. <span className="italic text-sheen">Your look</span> out.
+          </>
+        }
+        description="Upload an outfit photo or a selfie. Our vision model reads the garments, colours and occasion, then picks pieces from our collection that suit you."
+      />
 
-      <div className="container mx-auto px-4 py-12">
-        <div className="max-w-2xl mx-auto mb-12">
+      <section className="container grid gap-6 py-10 lg:grid-cols-[1.05fr_1fr] lg:gap-10">
+        {/* Photo stage */}
+        <div>
           <div
             onDragOver={(event) => {
               event.preventDefault();
-              setDragOver(true);
+              setDragging(true);
             }}
-            onDragLeave={() => setDragOver(false)}
+            onDragLeave={() => setDragging(false)}
             onDrop={onDrop}
-            className={`relative border-2 border-dashed rounded-3xl p-5 sm:p-10 text-center transition-all ${
-              dragOver ? "border-gold bg-gold/5 scale-[1.02]" : "border-border hover:border-primary/50"
-            }`}
+            className={cn(
+              "relative aspect-[4/5] overflow-hidden rounded-[2rem] border-2 border-dashed transition sm:aspect-square lg:aspect-[6/7]",
+              image ? "border-transparent" : "border-border",
+              dragging && "border-rose bg-rose/5"
+            )}
           >
-            {uploadedImage ? (
-              <div className="relative inline-block max-w-full">
-                <img src={uploadedImage} alt="Uploaded" className="max-h-64 w-auto rounded-2xl shadow-lg mx-auto" />
-                <button
-                  onClick={resetUploadState}
-                  className="absolute -top-2 -right-2 w-8 h-8 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center shadow-lg hover:scale-110 transition-transform"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-
-                {(analysis || results) && (
-                  <div className="mt-4 p-4 bg-muted/50 rounded-2xl text-left">
-                    <p className="text-sm font-semibold mb-2">Style Picks for You</p>
-                    {results?.length ? (
-                      <ul className="text-xs text-muted-foreground space-y-1">
-                        {results.slice(0, 5).map((product) => (
-                          <li key={product.id}>{product.name}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">Upload a photo to get personalized outfit picks.</p>
-                    )}
-
-                    <div className="mt-4">
-                      <p className="text-xs font-semibold mb-2">Fashion Tips</p>
-                      <ul className="text-xs text-muted-foreground space-y-1">
-                        {buildFashionTips(analysis, results).map((tip) => (
-                          <li key={tip}>{tip}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                )}
-
-                {analysis && (
-                  <div className="mt-4 p-4 bg-muted/40 rounded-2xl text-left">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-semibold">Refine Recommendations</p>
-                      <button onClick={resetRefinement} className="text-xs text-muted-foreground hover:text-foreground">Reset</button>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
-                      <div>
-                        <label className="text-[11px] font-semibold text-muted-foreground">Category</label>
-                        <select
-                          value={refineForm.gender}
-                          onChange={(event) => setRefineForm((prev) => ({ ...prev, gender: event.target.value }))}
-                          className="mt-1 w-full bg-background rounded-xl px-3 py-2 text-xs border border-border"
-                        >
-                          <option value="female">Women</option>
-                          <option value="male">Men</option>
-                          <option value="unisex">Unisex</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="text-[11px] font-semibold text-muted-foreground">Occasion</label>
-                        <select
-                          value={refineForm.occasion}
-                          onChange={(event) => setRefineForm((prev) => ({ ...prev, occasion: event.target.value }))}
-                          className="mt-1 w-full bg-background rounded-xl px-3 py-2 text-xs border border-border"
-                        >
-                          {[
-                            "Casual",
-                            "Formal",
-                            "Party",
-                            "Wedding",
-                            "Festival",
-                          ].map((value) => (
-                            <option key={value} value={value}>{value}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="text-[11px] font-semibold text-muted-foreground">Fashion Type</label>
-                        <select
-                          value={refineForm.fashionCategory}
-                          onChange={(event) => setRefineForm((prev) => ({ ...prev, fashionCategory: event.target.value }))}
-                          className="mt-1 w-full bg-background rounded-xl px-3 py-2 text-xs border border-border"
-                        >
-                          <option value="womens-ethnic">Women's Ethnic</option>
-                          <option value="mens-ethnic">Men's Ethnic</option>
-                          <option value="western-top">Western Topwear</option>
-                          <option value="western-bottom">Western Bottomwear</option>
-                          <option value="full-look">Full Outfit</option>
-                          <option value="unknown">General Fashion</option>
-                        </select>
-                      </div>
-                    </div>
-                    <button onClick={applyRefinement} className="btn-gold text-xs mt-4">Apply</button>
-                  </div>
-                )}
-              </div>
-            ) : (
+            {image ? (
               <>
-                <Upload className="w-12 h-12 text-muted-foreground/50 mx-auto mb-4" />
-                <h3 className="font-display text-lg font-bold mb-2">Upload Your Photo</h3>
-                <p className="text-sm text-muted-foreground mb-4">Drag and drop or click to browse</p>
-                <label className="btn-gold text-sm cursor-pointer inline-block">
-                  <Camera className="w-4 h-4 inline mr-2" />
-                  Choose Image
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      if (file) handleFile(file);
-                    }}
-                  />
-                </label>
-                <p className="text-xs text-muted-foreground mt-4">Tip: Use a clear, full-body photo for best results</p>
+                <img src={image} alt="Your uploaded outfit" className="absolute inset-0 h-full w-full object-cover" />
+                {analyzing && (
+                  <div className="absolute inset-0">
+                    <div className="grid-lines absolute inset-0 opacity-60" />
+                    <div className="absolute inset-0 bg-gradient-to-b from-violet/20 via-transparent to-rose/20" />
+                    <div className="absolute inset-x-0 h-24 -translate-y-1/2 animate-scan bg-gradient-to-b from-transparent via-aqua/40 to-transparent">
+                      <div className="absolute inset-x-0 top-1/2 h-px bg-aqua shadow-[0_0_18px_hsl(var(--aqua))]" />
+                    </div>
+                    {["left-6 top-6 border-l-2 border-t-2", "right-6 top-6 border-r-2 border-t-2", "bottom-6 left-6 border-b-2 border-l-2", "bottom-6 right-6 border-b-2 border-r-2"].map((corner) => (
+                      <span key={corner} className={cn("absolute h-8 w-8 rounded-sm border-aqua", corner)} />
+                    ))}
+                  </div>
+                )}
+                {!analyzing && (
+                  <div className="absolute right-4 top-4 flex gap-2">
+                    <button onClick={() => fileRef.current?.click()} className="btn-icon bg-background/80 backdrop-blur" aria-label="Choose another photo">
+                      <RefreshCw className="h-4 w-4" />
+                    </button>
+                    <button onClick={reset} className="btn-icon bg-background/80 backdrop-blur" aria-label="Remove photo">
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+                {palette.length > 0 && (
+                  <div className="absolute bottom-4 left-4 flex items-center gap-1.5 rounded-full bg-background/80 p-1.5 pr-3 text-xs backdrop-blur">
+                    {palette.map((color) => (
+                      <span key={color} title={color} className="h-5 w-5 rounded-full border border-border" style={{ background: colorSwatch(color) }} />
+                    ))}
+                    <span className="ml-1 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Palette</span>
+                  </div>
+                )}
               </>
+            ) : (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 p-6 text-center">
+                <div className="aurora-blob left-1/4 top-1/4 h-48 w-48 bg-violet/25" />
+                <div className="ring-sheen relative flex h-20 w-20 items-center justify-center rounded-full bg-card">
+                  {preparing ? <Spinner className="h-7 w-7" /> : <ScanLine className="h-8 w-8" />}
+                </div>
+                <div className="relative">
+                  <p className="font-display text-3xl">Drop a photo here</p>
+                  <p className="mt-1 text-sm text-muted-foreground">JPG, PNG or WEBP · full-length works best</p>
+                </div>
+                <div className="relative flex flex-wrap justify-center gap-2">
+                  <button onClick={() => fileRef.current?.click()} className="btn-primary" disabled={preparing}>
+                    <ImagePlus className="h-4 w-4" /> Upload photo
+                  </button>
+                  <button onClick={openCamera} className="btn-outline" disabled={preparing}>
+                    <Camera className="h-4 w-4" /> Use camera
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+          <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/*" className="hidden" onChange={onInput} />
+          <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            Your photo is resized on your device and used only for this analysis — it isn't saved.
+          </p>
+        </div>
+
+        {/* Preferences */}
+        <div className="surface flex flex-col gap-7 p-5 sm:p-7">
+          <div>
+            <p className="kicker mb-3">Styling for</p>
+            <div className="grid grid-cols-4 gap-1 rounded-full bg-muted/60 p-1">
+              {AUDIENCES.map((value) => (
+                <button
+                  key={value}
+                  onClick={() => setAudience(value)}
+                  className={cn("h-10 rounded-full text-xs font-semibold transition sm:text-sm", audience === value ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+                >
+                  {value === "any" ? "Auto" : AUDIENCE_LABELS[value]}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <p className="kicker mb-3">Occasion</p>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => setOccasion("")} className={cn("chip", !occasion && "chip-active")}>
+                Detect from photo
+              </button>
+              {OCCASIONS.map((value) => (
+                <button key={value} onClick={() => setOccasion(value)} className={cn("chip", occasion === value && "chip-active")}>
+                  {value}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <p className="kicker mb-3">Budget per piece</p>
+            <div className="flex flex-wrap gap-2">
+              {BUDGETS.map((value) => (
+                <button key={value} onClick={() => setBudget(value)} className={cn("chip", budget === value && "chip-active")}>
+                  {value ? `Under ${formatPrice(value)}` : "Any"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label htmlFor="stylist-notes" className="kicker mb-3 block">
+              Anything else? <span className="normal-case tracking-normal text-muted-foreground/70">(optional)</span>
+            </label>
+            <input
+              id="stylist-notes"
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              maxLength={200}
+              placeholder="e.g. pastel colours, light fabric for a summer wedding"
+              className="input"
+            />
+          </div>
+
+          <div className="mt-auto space-y-3">
+            <button onClick={() => void analyze()} disabled={!image || analyzing || preparing} className="btn-sheen w-full !min-h-14 text-base">
+              {analyzing ? <Spinner className="h-5 w-5" /> : <Wand2 className="h-5 w-5" />}
+              {analyzing ? SCAN_STEPS[step] + "…" : image ? "Style me" : "Add a photo to begin"}
+            </button>
+            {analyzing && (
+              <div className="flex gap-1.5" aria-hidden>
+                {SCAN_STEPS.map((label, index) => (
+                  <span key={label} className={cn("h-1 flex-1 rounded-full transition-colors duration-500", index <= step ? "bg-sheen" : "bg-muted")} />
+                ))}
+              </div>
+            )}
+            {analyzing && <p className="text-center text-xs text-muted-foreground">This usually takes a few seconds — longer if the server is waking up.</p>}
+            {error && (
+              <div className="flex items-start gap-3 rounded-2xl border border-destructive/40 bg-destructive/10 p-4 text-sm" role="alert">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                <div className="flex-1">
+                  <p>{error}</p>
+                  <button onClick={() => void analyze()} className="mt-2 text-xs font-semibold underline">
+                    Try again
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         </div>
+      </section>
 
+      {/* Results */}
+      <div ref={resultsRef} className="scroll-mt-28">
         <AnimatePresence>
-          {analyzing && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="text-center py-12">
-              <Loader2 className="w-10 h-10 text-gold mx-auto mb-4 animate-spin" />
-              <h3 className="font-display text-lg font-bold mb-1">Analyzing your style...</h3>
-              <p className="text-sm text-muted-foreground">Running browser-side fashion analysis and matching your best outfits</p>
-              <div className="mt-6 max-w-xs mx-auto space-y-2">
-                {["Loading model", "Extracting outfit-region colors", "Scoring the best matches"].map((step, index) => (
-                  <motion.div
-                    key={step}
-                    initial={{ opacity: 0, x: -20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: index * 0.4 }}
-                    className="flex items-center gap-2 text-xs text-muted-foreground"
-                  >
-                    <Sparkles className="w-3 h-3 text-gold" /> {step}
-                  </motion.div>
-                ))}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <AnimatePresence>
-          {results && !analyzing && (
-            <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
-              <div className="text-center mb-6">
-                <h2 className="font-display text-2xl font-bold mb-2">Recommended for You</h2>
-                <p className="text-sm text-muted-foreground">Recommendations now prioritize fashion type, outfit colors, and occasion instead of weak generic labels</p>
-              </div>
-
-              {/* Mobile: horizontal swipe */}
-              <div className="sm:hidden flex gap-5 overflow-x-auto scrollbar-hide pb-4 -mx-4 px-4">
-                {results.map((product) => (
-                  <div key={product.id} className="shrink-0 min-w-[76vw] max-w-[76vw] min-[420px]:min-w-[260px] min-[420px]:max-w-[260px]">
-                    <ProductCard product={product} />
-                  </div>
-                ))}
-              </div>
-
-              {/* Tablet/Desktop: grid */}
-              <div className="hidden sm:grid sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 max-w-6xl mx-auto">
-                {results.map((product) => (
-                  <ProductCard key={product.id} product={product} />
-                ))}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {!uploadedImage && (
-          <section className="mt-14 sm:mt-20 glass-card rounded-3xl p-5 sm:p-8 md:p-12 text-center">
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-gold/10 mb-4">
-              <Sparkles className="w-4 h-4 text-gold" />
-              <span className="text-sm font-medium text-gold-dark">How It Works</span>
-            </div>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold mb-3">AI-Powered Styling</h2>
-            <p className="text-muted-foreground max-w-md mx-auto mb-8">
-              Upload your photo, let the browser-side fashion model inspect the image, then explore your recommended outfits.
-            </p>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-3xl mx-auto">
-              {[
-                { step: "1", title: "Upload Photo", desc: "Share a clear photo of yourself" },
-                { step: "2", title: "AI Analysis", desc: "The browser-side model compares your image against fashion-specific outfit prompts" },
-                { step: "3", title: "Get Recommendations", desc: "See tailored picks based on your photo" },
-              ].map((item) => (
-                <div key={item.step} className="p-4 bg-muted/50 rounded-2xl">
-                  <div className="w-10 h-10 rounded-full gradient-gold flex items-center justify-center text-sm font-bold text-maroon-dark mx-auto mb-3">
-                    {item.step}
-                  </div>
-                  <h4 className="font-semibold text-sm mb-1">{item.title}</h4>
-                  <p className="text-xs text-muted-foreground">{item.desc}</p>
+          {result && (
+            <motion.section initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="container pb-16">
+              {result.notice && (
+                <div className="mb-6 flex items-start gap-3 rounded-2xl border border-gold/40 bg-gold/10 p-4 text-sm">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-gold" />
+                  {result.notice}
                 </div>
-              ))}
-            </div>
-          </section>
-        )}
+              )}
+              {!result.analysis.isOutfitPhoto && (
+                <div className="mb-6 flex items-start gap-3 rounded-2xl border border-border bg-muted/50 p-4 text-sm">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                  We couldn't see an outfit clearly in this photo, so these picks are based on your preferences. A full-length photo gives better results.
+                </div>
+              )}
+
+              <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+                <div className="relative overflow-hidden rounded-[2rem] bg-foreground p-6 text-background sm:p-8">
+                  <div className="aurora-blob -right-10 -top-10 h-56 w-56 bg-violet/50" />
+                  <div className="aurora-blob -bottom-16 left-10 h-48 w-48 bg-rose/40 [animation-delay:-5s]" />
+                  <div className="relative">
+                    <p className="font-mono text-[10px] uppercase tracking-[0.28em] opacity-60">
+                      {result.source === "ai" ? "AI reading" : "Colour match"} · {result.analysis.occasion} · {AUDIENCE_LABELS[result.analysis.collection] || "Everyone"}
+                    </p>
+                    <h2 className="mt-3 text-4xl leading-none sm:text-5xl">{result.analysis.style}</h2>
+                    {result.analysis.summary && <p className="mt-4 max-w-xl text-sm leading-relaxed opacity-80 sm:text-base">{result.analysis.summary}</p>}
+                    {result.analysis.garments.length > 0 && (
+                      <div className="mt-5 flex flex-wrap gap-2">
+                        {result.analysis.garments.map((garment) => (
+                          <span key={garment} className="inline-flex items-center gap-1.5 rounded-full border border-background/20 px-3 py-1 text-xs capitalize">
+                            <Shirt className="h-3 w-3" /> {garment}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="surface flex flex-col gap-6 p-6">
+                  <Swatches title="We spotted" colors={result.analysis.detectedColors} />
+                  <Swatches title="Colours that suit you" colors={result.analysis.recommendedColors} />
+                  {result.analysis.tips.length > 0 && (
+                    <div>
+                      <p className="kicker mb-3">Stylist tips</p>
+                      <ul className="space-y-2.5">
+                        {result.analysis.tips.map((tip) => (
+                          <li key={tip} className="flex gap-2.5 text-sm text-muted-foreground">
+                            <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-gold" /> {tip}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="mb-6 mt-12 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <p className="kicker mb-2">Picked for you</p>
+                  <h2 className="text-4xl leading-none sm:text-5xl">
+                    {result.picks.length} pieces that <span className="italic text-sheen">suit you</span>
+                  </h2>
+                </div>
+                <button onClick={reset} className="btn-outline">
+                  <Sparkles className="h-4 w-4" /> Try another photo
+                </button>
+              </div>
+              {result.picks.length ? (
+                <div className="grid grid-cols-2 gap-x-2 gap-y-6 sm:gap-x-3 md:grid-cols-3 xl:grid-cols-4">
+                  {result.picks.map(({ product, reason }) => (
+                    <ProductCard key={product.id} product={product} note={reason} onQuickView={setQuickView} />
+                  ))}
+                </div>
+              ) : (
+                <p className="surface p-8 text-center text-sm text-muted-foreground">No pieces match those filters right now — try a higher budget or a different occasion.</p>
+              )}
+            </motion.section>
+          )}
+        </AnimatePresence>
       </div>
-    </div>
+
+      <AnimatePresence>
+        {cameraOpen && (
+          <CameraSheet
+            onClose={() => setCameraOpen(false)}
+            onCapture={(file) => {
+              setCameraOpen(false);
+              void loadFile(file);
+            }}
+          />
+        )}
+      </AnimatePresence>
+      <QuickViewModal product={quickView} onClose={() => setQuickView(null)} />
+    </>
   );
 };
 
-function matchesFashionCategory(product: Product, fashionCategory: ImageAnalysis["fashionCategory"]) {
-  if (fashionCategory === "womens-ethnic") {
-    return product.gender === "female" && ["Sarees", "Lehengas", "Suits"].includes(product.category);
-  }
-
-  if (fashionCategory === "mens-ethnic") {
-    return product.gender === "male" && product.occasion !== "Casual";
-  }
-
-  if (fashionCategory === "western-top") {
-    return product.garmentType === "upper";
-  }
-
-  if (fashionCategory === "western-bottom") {
-    return product.garmentType === "lower";
-  }
-
-  if (fashionCategory === "full-look") {
-    return product.garmentType === "full";
-  }
-
-  return false;
-}
-
-function normalizeColor(color: string) {
-  const normalized = color.toLowerCase();
-  if (normalized.includes("maroon")) return "maroon";
-  if (normalized.includes("gold")) return "gold";
-  if (normalized.includes("pink")) return "pink";
-  if (normalized.includes("purple")) return "purple";
-  if (normalized.includes("red")) return "red";
-  if (normalized.includes("blue")) return "blue";
-  if (normalized.includes("green")) return "green";
-  if (normalized.includes("black")) return "black";
-  if (normalized.includes("white")) return "white";
-  if (normalized.includes("cream") || normalized.includes("ivory") || normalized.includes("beige")) return "beige";
-  if (normalized.includes("yellow")) return "yellow";
-  if (normalized.includes("orange")) return "orange";
-  if (normalized.includes("brown")) return "brown";
-  return normalized;
-}
-
-function colorMatches(productColor: string, detectedColors: string[]) {
-  const productNormalized = normalizeColor(productColor);
-  return detectedColors.some((color) => normalizeColor(color) === productNormalized);
-}
-
-function getPreferredColors(tone: ImageAnalysis["skinTone"]) {
-  if (tone === "light") return ["maroon", "red", "blue", "green", "black", "purple"];
-  if (tone === "medium") return ["maroon", "gold", "blue", "green", "purple", "pink"];
-  if (tone === "deep") return ["gold", "yellow", "white", "beige", "red", "blue"];
-  return [];
-}
-
-function buildFashionTips(analysis: ImageAnalysis | null, picks: Product[] | null) {
-  if (!analysis) {
-    return ["Upload a clear, front-facing photo for the best match."];
-  }
-
-  const tips: string[] = [];
-  const preferredColors = getPreferredColors(analysis.skinTone);
-
-  if (analysis.detectedColors.length) {
-    tips.push(`We matched your outfit colors: ${analysis.detectedColors.join(", ")}.`);
-  }
-
-  if (preferredColors.length) {
-    tips.push(`Colors that flatter your skin tone: ${preferredColors.join(", ")}.`);
-  }
-
-  if (analysis.gender === "male") {
-    tips.push("Try crisp shirts, kurtas, or sherwanis in the suggested palette.");
-  } else if (analysis.gender === "female") {
-    tips.push("Sarees, kurtis, and lehengas in the suggested palette will stand out.");
-  } else {
-    tips.push("Focus on silhouettes you like, then match them with the suggested colors.");
-  }
-
-  if (picks?.length) {
-    tips.push("Check the top picks above and start with the first 2-3 options.");
-  }
-
-  return tips;
-}
-
-export default AIRecommendations;
+export default AIStylist;

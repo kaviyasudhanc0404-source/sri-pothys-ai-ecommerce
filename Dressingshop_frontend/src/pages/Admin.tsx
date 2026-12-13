@@ -1,78 +1,48 @@
-import { useCallback, useEffect, useMemo, useState, type ElementType } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { LayoutDashboard, ShoppingBag, Package, Users, BarChart3, Settings, Plus, Pencil, Trash2, DollarSign, Boxes, ChevronLeft, ChevronRight, LogOut, Menu, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ElementType, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useAuth } from "@/context/AuthContext";
-import { apiRequest } from "@/services/api";
-import { safeStorage } from "@/lib/storage";
+import { useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  BarChart3,
+  Boxes,
+  IndianRupee,
+  LayoutDashboard,
+  LogOut,
+  Package,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  ShoppingBag,
+  Store,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
-import { getErrorMessage } from "@/lib/utils";
+import { Logo, SmartImage, Spinner } from "@/components/ui/primitives";
+import { useAuth } from "@/context/AuthContext";
+import { PRODUCTS_KEY } from "@/hooks/useCatalog";
+import { apiRequest } from "@/services/api";
+import { cn, formatDate, formatPrice, getErrorMessage } from "@/lib/utils";
+import type { OrderStatus, User } from "@/types";
 
-const tabs = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "products", label: "Products", icon: ShoppingBag },
-  { id: "orders", label: "Orders", icon: Package },
-  { id: "customers", label: "Customers", icon: Users },
-  { id: "analytics", label: "Analytics", icon: BarChart3 },
-  { id: "settings", label: "Settings", icon: Settings },
-];
+/* ---------------------------------- Types --------------------------------- */
 
-const statusColors: Record<string, string> = {
-  Delivered: "text-green-600 bg-green-100",
-  Shipped: "text-blue-600 bg-blue-100",
-  Processing: "text-gold-dark bg-gold/10",
-  Ordered: "text-primary bg-primary/10",
-  Cancelled: "text-destructive bg-destructive/10",
+type TabId = "overview" | "products" | "orders" | "customers" | "analytics" | "settings";
+
+type Dashboard = {
+  stats: { totalRevenue: number; orders: number; customers: number; products: number; activeCustomers?: number };
+  monthlyRevenue: Array<{ month: string; revenue: number }>;
+  recentOrders: Array<{ id: string; _id: string; customer: string; amount: number; status: OrderStatus; date: string }>;
 };
 
-type AdminDashboardStats = {
-  totalRevenue: number;
-  orders: number;
-  customers: number;
-  products: number;
-  activeCustomers?: number;
-};
-
-type AdminMonthlyRevenueEntry = {
-  month: string;
-  revenue: number;
-};
-
-type AdminRecentOrder = {
-  id: string;
-  _id: string;
-  customer: string;
-  amount: number;
-  status: string;
-  date: string;
-};
-
-type AdminDashboardData = {
-  stats: AdminDashboardStats;
-  monthlyRevenue: AdminMonthlyRevenueEntry[];
-  recentOrders: AdminRecentOrder[];
-};
-
-type AdminAnalyticsOverview = {
-  totalRevenue: number;
-  averageOrderValue: number;
-  totalOrders: number;
-  totalProducts: number;
-  totalCustomers: number;
-};
-
-type AdminTopProduct = {
-  name: string;
-  quantity: number;
-  revenue: number;
-};
-
-type AdminAnalyticsData = {
-  overview: AdminAnalyticsOverview;
+type Analytics = {
+  overview: { totalRevenue: number; averageOrderValue: number; totalOrders: number; totalProducts: number; totalCustomers: number };
   orderStatusBreakdown: Record<string, number>;
   categoryBreakdown: Record<string, number>;
-  topProducts: AdminTopProduct[];
-  recentUsers?: Array<{ id: string; joinedAt: string; isActive?: boolean; lastLoginAt?: string }>;
+  topProducts: Array<{ name: string; quantity: number; revenue: number }>;
 };
 
 type AdminProduct = {
@@ -94,24 +64,16 @@ type AdminProduct = {
   isNew?: boolean;
 };
 
-type AdminOrderItem = {
-  name: string;
-  quantity: number;
-};
-
 type AdminOrder = {
   _id: string;
   orderId?: string;
-  orderStatus: string;
+  orderStatus: OrderStatus;
+  paymentMethod?: string;
   createdAt: string;
   total: number;
-  items?: AdminOrderItem[];
-  userId?: {
-    firstName: string;
-    lastName: string;
-    email?: string;
-    phone?: string;
-  };
+  items?: Array<{ name: string; quantity: number }>;
+  address?: { city?: string; state?: string };
+  userId?: { firstName: string; lastName: string; email?: string; phone?: string } | null;
 };
 
 type AdminUser = {
@@ -126,13 +88,7 @@ type AdminUser = {
   totalSpent?: number;
 };
 
-type StatCard = {
-  label: string;
-  value: string;
-  icon: ElementType;
-};
-
-type ProductFormState = {
+type ProductForm = {
   name: string;
   price: string;
   originalPrice: string;
@@ -141,650 +97,842 @@ type ProductFormState = {
   occasion: string;
   color: string;
   size: string;
-  rating: string;
-  reviews: string;
-  description: string;
-  badge: string;
   stock: string;
   sku: string;
+  badge: string;
+  description: string;
   isNew: boolean;
 };
 
-const emptyProduct: ProductFormState = {
+const TABS: Array<{ id: TabId; label: string; icon: ElementType }> = [
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "products", label: "Products", icon: ShoppingBag },
+  { id: "orders", label: "Orders", icon: Package },
+  { id: "customers", label: "Customers", icon: Users },
+  { id: "analytics", label: "Analytics", icon: BarChart3 },
+  { id: "settings", label: "Settings", icon: Settings },
+];
+
+const ORDER_STATUSES: OrderStatus[] = ["Ordered", "Processing", "Shipped", "Delivered", "Cancelled"];
+
+const STATUS_STYLES: Record<string, string> = {
+  Ordered: "border-aqua/40 text-aqua",
+  Processing: "border-gold/40 text-gold",
+  Shipped: "border-violet/40 text-violet",
+  Delivered: "border-success/40 text-success",
+  Cancelled: "border-destructive/40 text-destructive",
+};
+
+const EMPTY_FORM: ProductForm = {
   name: "",
-  price: "0",
-  originalPrice: "0",
+  price: "",
+  originalPrice: "",
   image: "",
   category: "Sarees",
   occasion: "Wedding",
-  color: "Blue",
+  color: "",
   size: "Free Size",
-  rating: "4.5",
-  reviews: "0",
-  description: "",
-  badge: "",
   stock: "100",
   sku: "",
-  isNew: false,
+  badge: "",
+  description: "",
+  isNew: true,
 };
 
-const productTextFields = [
-  "name",
-  "image",
-  "price",
-  "originalPrice",
-  "category",
-  "occasion",
-  "color",
-  "size",
-  "rating",
-  "reviews",
-  "stock",
-  "sku",
-  "badge",
-] as const;
+const compact = new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1 });
+const PAYMENT_LABELS: Record<string, string> = { cod: "Cash", upi: "UPI", card: "Card" };
+
+/* ------------------------------- Small pieces ------------------------------ */
+
+const StatusChip = ({ status }: { status: string }) => <span className={cn("chip !min-h-7 whitespace-nowrap", STATUS_STYLES[status])}>{status}</span>;
+
+const Panel = ({ title, action, children, className }: { title?: string; action?: ReactNode; children: ReactNode; className?: string }) => (
+  <section className={cn("surface overflow-hidden", className)}>
+    {title && (
+      <div className="flex items-center justify-between gap-3 px-5 pb-2 pt-5">
+        <h3 className="text-2xl">{title}</h3>
+        {action}
+      </div>
+    )}
+    {children}
+  </section>
+);
+
+const StatTile = ({ label, value, hint, icon: Icon }: { label: string; value: string; hint?: string; icon: ElementType }) => (
+  <div className="surface relative overflow-hidden p-4 sm:p-5">
+    <div className="flex items-center justify-between">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-muted">
+        <Icon className="h-4 w-4" />
+      </span>
+    </div>
+    <p className="mt-3 truncate text-2xl font-semibold tabular-nums tracking-tight sm:text-3xl">{value}</p>
+    {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
+  </div>
+);
+
+/** Single-series column chart: one hue, ≤24px columns, 4px rounded caps, hairline grid, hover tooltip, sr-only table. */
+const RevenueChart = ({ data }: { data: Dashboard["monthlyRevenue"] }) => {
+  const [hover, setHover] = useState<number | null>(null);
+  const max = Math.max(...data.map((entry) => entry.revenue), 0);
+  const step = max > 0 ? Math.pow(10, Math.floor(Math.log10(max))) : 1000;
+  const top = max > 0 ? Math.ceil(max / step) * step : 1000;
+  const ticks = [top, top / 2, 0];
+  const total = data.reduce((sum, entry) => sum + entry.revenue, 0);
+
+  return (
+    <div className="px-5 pb-5">
+      <p className="text-xs text-muted-foreground">
+        Revenue by month, last 12 months, excluding cancelled orders · {formatPrice(total)} total
+      </p>
+      <div className="mt-5 flex gap-3">
+        <div className="flex h-52 flex-col justify-between pb-6 text-right text-[10px] tabular-nums text-muted-foreground" aria-hidden>
+          {ticks.map((tick) => (
+            <span key={tick} className="-translate-y-1/2 first:translate-y-0 last:translate-y-1/2">
+              ₹{compact.format(tick)}
+            </span>
+          ))}
+        </div>
+        <div className="relative flex-1">
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-[calc(100%-1.5rem)]" aria-hidden>
+            {ticks.map((tick, index) => (
+              <div key={tick} className="absolute inset-x-0 h-px bg-border/70" style={{ top: `${(index / (ticks.length - 1)) * 100}%` }} />
+            ))}
+          </div>
+          <div className="relative flex h-52 items-stretch gap-0.5" aria-hidden>
+            {data.map((entry, index) => (
+              <div
+                key={`${entry.month}-${index}`}
+                className="group relative flex flex-1 flex-col items-center"
+                onMouseEnter={() => setHover(index)}
+                onMouseLeave={() => setHover(null)}
+              >
+                <div className="flex w-full flex-1 items-end justify-center">
+                  <div
+                    className={cn("w-full max-w-6 rounded-t-[4px] bg-gold transition-opacity", hover !== null && hover !== index && "opacity-40")}
+                    style={{ height: `${entry.revenue > 0 ? Math.max(2, (entry.revenue / top) * 100) : 0}%` }}
+                  />
+                </div>
+                <span className="mt-2 h-4 text-[10px] text-muted-foreground">{entry.month}</span>
+                {hover === index && (
+                  <div className="absolute bottom-[calc(100%-1rem)] left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs shadow-lg">
+                    <p className="text-muted-foreground">{entry.month}</p>
+                    <p className="font-semibold tabular-nums">{formatPrice(entry.revenue)}</p>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <table className="sr-only">
+        <caption>Monthly revenue</caption>
+        <thead>
+          <tr>
+            <th>Month</th>
+            <th>Revenue</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((entry, index) => (
+            <tr key={`${entry.month}-row-${index}`}>
+              <td>{entry.month}</td>
+              <td>{formatPrice(entry.revenue)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
+/** Horizontal single-hue bars with the row name on the left and one value at the tip. */
+const BarList = ({ rows, format = (value: number) => value.toLocaleString("en-IN"), empty }: { rows: Array<{ label: string; value: number }>; format?: (value: number) => string; empty: string }) => {
+  const max = Math.max(1, ...rows.map((row) => row.value));
+  if (!rows.length) return <p className="px-5 pb-5 text-sm text-muted-foreground">{empty}</p>;
+  return (
+    <ul className="space-y-3 px-5 pb-5">
+      {rows.map((row) => (
+        <li key={row.label} className="grid grid-cols-[minmax(0,9rem)_1fr] items-center gap-3 text-sm" title={`${row.label}: ${format(row.value)}`}>
+          <span className="truncate text-muted-foreground">{row.label}</span>
+          <span className="flex items-center gap-2">
+            <span className="h-3 rounded-r-[4px] bg-gold" style={{ width: `${Math.max(2, (row.value / max) * 85)}%` }} />
+            <span className="shrink-0 font-semibold tabular-nums">{format(row.value)}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+};
+
+/* --------------------------------- Admin ---------------------------------- */
 
 const Admin = () => {
-  const { token, user, isAuthenticated, logout } = useAuth();
+  const { token, user, logout, updateUser } = useAuth();
   const navigate = useNavigate();
-  const [active, setActive] = useState("dashboard");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState<TabId>("overview");
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [dashboard, setDashboard] = useState<AdminDashboardData | null>(null);
+  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [products, setProducts] = useState<AdminProduct[]>([]);
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [customers, setCustomers] = useState<AdminUser[]>([]);
-  const [analytics, setAnalytics] = useState<AdminAnalyticsData | null>(null);
-  const [editingProduct, setEditingProduct] = useState<AdminProduct | null>(null);
-  const [productForm, setProductForm] = useState(emptyProduct);
-  const [settingsForm, setSettingsForm] = useState({ firstName: "", lastName: "", phone: "" });
 
-  useEffect(() => {
-    if (!isAuthenticated) navigate("/login");
-    else if (user?.role !== "admin") navigate("/");
-  }, [isAuthenticated, navigate, user]);
-
-  useEffect(() => {
-    if (user) setSettingsForm({ firstName: user.firstName || "", lastName: user.lastName || "", phone: user.phone || "" });
-  }, [user]);
+  const [productQuery, setProductQuery] = useState("");
+  const [orderFilter, setOrderFilter] = useState<OrderStatus | "">("");
+  const [orderQuery, setOrderQuery] = useState("");
+  const [editor, setEditor] = useState<{ id: string | null; form: ProductForm } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [settings, setSettings] = useState({ firstName: user?.firstName || "", lastName: user?.lastName || "", phone: user?.phone || "" });
 
   const loadAll = useCallback(async () => {
-    if (!token) {
-      setLoading(false);
-      return;
-    }
+    if (!token) return;
     setLoading(true);
-    try {
-      const [d, p, o, c, a] = await Promise.all([
-        apiRequest<AdminDashboardData>("/admin/dashboard", { token }),
-        apiRequest<{ products: AdminProduct[] }>("/products"),
-        apiRequest<{ orders: AdminOrder[] }>("/orders", { token }),
-        apiRequest<{ users: AdminUser[] }>("/admin/users", { token }),
-        apiRequest<AdminAnalyticsData>("/admin/analytics", { token }),
-      ]);
-      setDashboard(d || null);
-      setProducts(p?.products || []);
-      setOrders(o?.orders || []);
-      setCustomers(c?.users || []);
-      setAnalytics(a || null);
-    } catch (error) {
-      toast.error("Failed to load admin data", { description: getErrorMessage(error) || "Please try again." });
-    } finally {
-      setLoading(false);
-    }
+    const results = await Promise.allSettled([
+      apiRequest<Dashboard>("/admin/dashboard", { token }),
+      apiRequest<Analytics>("/admin/analytics", { token }),
+      apiRequest<{ products: AdminProduct[] }>("/products"),
+      apiRequest<{ orders: AdminOrder[] }>("/orders", { token }),
+      apiRequest<{ users: AdminUser[] }>("/admin/users", { token }),
+    ]);
+    const [d, a, p, o, c] = results;
+    if (d.status === "fulfilled") setDashboard(d.value);
+    if (a.status === "fulfilled") setAnalytics(a.value);
+    if (p.status === "fulfilled") setProducts(p.value.products ?? []);
+    if (o.status === "fulfilled") setOrders(o.value.orders ?? []);
+    if (c.status === "fulfilled") setCustomers(c.value.users ?? []);
+    const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+    if (failed) toast.error("Some admin data didn't load", { description: getErrorMessage(failed.reason) });
+    setLoading(false);
   }, [token]);
 
   useEffect(() => {
-    loadAll().catch(() => setLoading(false));
+    void loadAll();
   }, [loadAll]);
 
-  const handleLogout = () => {
+  const refreshCatalog = () => queryClient.invalidateQueries({ queryKey: PRODUCTS_KEY });
+
+  /* ------------------------------ Actions ------------------------------ */
+
+  const openEditor = (product?: AdminProduct) =>
+    setEditor({
+      id: product?._id ?? null,
+      form: product
+        ? {
+            name: product.name,
+            price: String(product.price),
+            originalPrice: String(product.originalPrice),
+            image: product.image,
+            category: product.category,
+            occasion: product.occasion,
+            color: product.color,
+            size: (product.size || []).join(", "),
+            stock: String(product.stock ?? ""),
+            sku: product.sku || "",
+            badge: product.badge || "",
+            description: product.description || "",
+            isNew: Boolean(product.isNew),
+          }
+        : EMPTY_FORM,
+    });
+
+  const saveProduct = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!editor) return;
+    const { form, id } = editor;
+    const price = Number(form.price);
+    if (!form.name.trim() || !form.image.trim() || !form.category.trim() || !form.occasion.trim() || !form.color.trim()) {
+      return toast.error("Name, image, category, occasion and colour are required");
+    }
+    if (!(price > 0)) return toast.error("Price must be greater than zero");
+    setSaving(true);
+    try {
+      const body = {
+        ...form,
+        price,
+        originalPrice: Number(form.originalPrice) || price,
+        stock: form.stock === "" ? undefined : Number(form.stock),
+        size: form.size.split(",").map((value) => value.trim()).filter(Boolean),
+      };
+      await apiRequest(id ? `/products/${id}` : "/products", { method: id ? "PUT" : "POST", token, body });
+      toast.success(id ? "Product updated" : "Product created");
+      setEditor(null);
+      void refreshCatalog();
+      await loadAll();
+    } catch (error) {
+      toast.error("Couldn't save the product", { description: getErrorMessage(error) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeProduct = async (product: AdminProduct) => {
+    if (!window.confirm(`Delete "${product.name}"? This can't be undone.`)) return;
+    try {
+      await apiRequest(`/products/${product._id}`, { method: "DELETE", token });
+      toast.success("Product deleted");
+      setProducts((current) => current.filter((entry) => entry._id !== product._id));
+      void refreshCatalog();
+    } catch (error) {
+      toast.error("Couldn't delete the product", { description: getErrorMessage(error) });
+    }
+  };
+
+  const updateOrderStatus = async (order: AdminOrder, status: OrderStatus) => {
+    if (status === order.orderStatus) return;
+    if (status === "Cancelled" && !window.confirm("Cancel this order? Stock will be returned to inventory.")) return;
+    try {
+      await apiRequest(`/orders/${order._id}/status`, { method: "PUT", token, body: { status } });
+      setOrders((current) => current.map((entry) => (entry._id === order._id ? { ...entry, orderStatus: status } : entry)));
+      toast.success(`Order marked ${status}`);
+    } catch (error) {
+      toast.error("Couldn't update the order", { description: getErrorMessage(error) });
+    }
+  };
+
+  const updateCustomer = async (customer: AdminUser, payload: Partial<Pick<AdminUser, "role" | "isActive">>) => {
+    try {
+      await apiRequest(`/admin/users/${customer._id}`, { method: "PUT", token, body: payload });
+      setCustomers((current) => current.map((entry) => (entry._id === customer._id ? { ...entry, ...payload } : entry)));
+      toast.success("Customer updated");
+    } catch (error) {
+      toast.error("Couldn't update the customer", { description: getErrorMessage(error) });
+    }
+  };
+
+  const removeCustomer = async (customer: AdminUser) => {
+    if (!window.confirm(`Delete ${customer.firstName} ${customer.lastName}'s account? This can't be undone.`)) return;
+    try {
+      await apiRequest(`/admin/users/${customer._id}`, { method: "DELETE", token });
+      setCustomers((current) => current.filter((entry) => entry._id !== customer._id));
+      toast.success("Customer deleted");
+    } catch (error) {
+      toast.error("Couldn't delete the customer", { description: getErrorMessage(error) });
+    }
+  };
+
+  const saveSettings = async (event: FormEvent) => {
+    event.preventDefault();
+    try {
+      const data = await apiRequest<{ user: User }>("/auth/profile", { method: "PUT", token, body: settings });
+      updateUser(data.user);
+      toast.success("Profile saved");
+    } catch (error) {
+      toast.error("Couldn't save your profile", { description: getErrorMessage(error) });
+    }
+  };
+
+  const signOut = () => {
     logout();
     navigate("/login");
   };
 
-  const stats = useMemo<StatCard[]>(() => dashboard ? [
-    { label: "Total Revenue", value: `₹${Number(dashboard?.stats?.totalRevenue || 0).toLocaleString()}`, icon: DollarSign },
-    { label: "Orders", value: Number(dashboard?.stats?.orders || 0).toLocaleString(), icon: Package },
-    { label: "Customers", value: Number(dashboard?.stats?.customers || 0).toLocaleString(), icon: Users },
-    { label: "Products", value: Number(dashboard?.stats?.products || 0).toLocaleString(), icon: Boxes },
-  ] : [], [dashboard]);
+  /* ------------------------------ Derived ------------------------------ */
 
-  const monthlyRevenue = dashboard?.monthlyRevenue ?? [];
-  const maxRevenue = Math.max(1, ...monthlyRevenue.map((x) => Number(x.revenue || 0)));
-  const overview = analytics?.overview;
-  const averageOrderValue = Math.round(overview?.averageOrderValue || 0);
-  const totalOrders = Number(overview?.totalOrders || 0);
-  const totalCustomers = Number(overview?.totalCustomers || 0);
-  const ordersPerCustomer = totalCustomers ? (totalOrders / totalCustomers).toFixed(1) : "0.0";
-  const statusEntries = Object.entries(analytics?.orderStatusBreakdown || {});
-  const statusTotal = statusEntries.reduce((sum, [, value]) => sum + Number(value || 0), 0);
-  const categoryEntries = Object.entries(analytics?.categoryBreakdown || {});
-  const categoryTotal = categoryEntries.reduce((sum, [, value]) => sum + Number(value || 0), 0);
-  const topProducts = analytics?.topProducts || [];
-  const topRevenue = Math.max(1, ...topProducts.map((item) => Number(item.revenue || 0)));
+  const filteredProducts = useMemo(() => {
+    const query = productQuery.trim().toLowerCase();
+    if (!query) return products;
+    return products.filter((product) => `${product.name} ${product.category} ${product.sku} ${product.color}`.toLowerCase().includes(query));
+  }, [productQuery, products]);
 
-  const setField = <K extends keyof ProductFormState>(k: K, v: ProductFormState[K]) =>
-    setProductForm((p) => ({ ...p, [k]: v }));
-
-  const editProduct = (p: AdminProduct) => {
-    setEditingProduct(p);
-    setProductForm({
-      name: p.name, price: String(p.price), originalPrice: String(p.originalPrice), image: p.image, category: p.category,
-      occasion: p.occasion, color: p.color, size: (p.size || []).join(", "), rating: String(p.rating), reviews: String(p.reviews),
-      description: p.description || "", badge: p.badge || "", stock: String(p.stock ?? 100), sku: p.sku || "", isNew: !!p.isNew,
+  const filteredOrders = useMemo(() => {
+    const query = orderQuery.trim().toLowerCase();
+    return orders.filter((order) => {
+      if (orderFilter && order.orderStatus !== orderFilter) return false;
+      if (!query) return true;
+      const customer = order.userId ? `${order.userId.firstName} ${order.userId.lastName} ${order.userId.email}` : "";
+      return `${order.orderId} ${customer}`.toLowerCase().includes(query);
     });
-  };
+  }, [orderFilter, orderQuery, orders]);
 
-  const resetProduct = () => { setEditingProduct(null); setProductForm(emptyProduct); };
+  const lowStock = products.filter((product) => typeof product.stock === "number" && product.stock <= 5);
+  const pendingOrders = orders.filter((order) => order.orderStatus === "Ordered" || order.orderStatus === "Processing").length;
 
-  const saveProduct = async () => {
-    if (!token) return;
-    setSaving(true);
-    try {
-      const payload = {
-        ...productForm,
-        price: Number(productForm.price),
-        originalPrice: Number(productForm.originalPrice),
-        rating: Number(productForm.rating),
-        reviews: Number(productForm.reviews),
-        stock: Number(productForm.stock),
-        size: productForm.size.split(",").map((x) => x.trim()).filter(Boolean),
-      };
-      if (editingProduct) await apiRequest(`/products/${editingProduct._id}`, { method: "PUT", token, body: JSON.stringify(payload) });
-      else await apiRequest("/products", { method: "POST", token, body: JSON.stringify(payload) });
-      toast.success(editingProduct ? "Product updated" : "Product created");
-      resetProduct();
-      await loadAll();
-    } catch (error) {
-      toast.error("Could not save product", { description: getErrorMessage(error) || "Please check the form." });
-    } finally { setSaving(false); }
-  };
+  const statusRows = ORDER_STATUSES.map((status) => ({ label: status, value: Number(analytics?.orderStatusBreakdown?.[status] || 0) })).filter((row) => row.value > 0);
+  const categoryRows = Object.entries(analytics?.categoryBreakdown || {})
+    .map(([label, value]) => ({ label, value: Number(value) }))
+    .sort((a, b) => b.value - a.value);
+  const topRows = (analytics?.topProducts || []).map((product) => ({ label: product.name, value: Number(product.revenue || 0) }));
 
-  const removeProduct = async (id: string) => {
-    if (!token) return;
-    try { await apiRequest(`/products/${id}`, { method: "DELETE", token }); toast.success("Product deleted"); await loadAll(); }
-    catch (error) { toast.error("Could not delete product", { description: getErrorMessage(error) || "Please try again." }); }
-  };
+  const current = TABS.find((entry) => entry.id === tab)!;
 
-  const updateOrderStatus = async (id: string, status: string) => {
-    if (!token) return;
-    try { await apiRequest(`/orders/${id}/status`, { method: "PUT", token, body: JSON.stringify({ status }) }); toast.success("Order updated"); await loadAll(); }
-    catch (error) { toast.error("Could not update order", { description: getErrorMessage(error) || "Please try again." }); }
-  };
-
-  const updateCustomer = async (id: string, payload: Partial<Pick<AdminUser, "firstName" | "lastName" | "phone" | "role" | "isActive">>) => {
-    if (!token) return;
-    try { await apiRequest(`/admin/users/${id}`, { method: "PUT", token, body: JSON.stringify(payload) }); toast.success("User updated"); await loadAll(); }
-    catch (error) { toast.error("Could not update user", { description: getErrorMessage(error) || "Please try again." }); }
-  };
-
-  const removeCustomer = async (id: string) => {
-    if (!token) return;
-    try { await apiRequest(`/admin/users/${id}`, { method: "DELETE", token }); toast.success("User deleted"); await loadAll(); }
-    catch (error) { toast.error("Could not delete user", { description: getErrorMessage(error) || "Please try again." }); }
-  };
-
-  const saveSettings = async () => {
-    if (!token || !user) return;
-    try {
-      const data = await apiRequest<{ user?: { firstName?: string; lastName?: string; phone?: string } }>("/auth/profile", { method: "PUT", token, body: JSON.stringify(settingsForm) });
-      const nextUser = {
-        ...user,
-        firstName: data?.user?.firstName || user.firstName,
-        lastName: data?.user?.lastName || user.lastName,
-        phone: data?.user?.phone || user.phone,
-      };
-      safeStorage.set("authUser", JSON.stringify(nextUser));
-      toast.success("Admin profile updated");
-    } catch (error) {
-      toast.error("Could not update settings", { description: getErrorMessage(error) || "Please try again." });
-    }
-  };
-
-  if (!isAuthenticated || user?.role !== "admin") return null;
+  /* -------------------------------- View -------------------------------- */
 
   return (
-    <div className="min-h-screen flex overflow-x-hidden">
-      <aside className={`${sidebarOpen ? "w-64" : "w-16"} hidden md:flex shrink-0 gradient-maroon text-primary-foreground transition-all duration-300 flex-col`}>
-        <div className="p-4 flex items-center gap-2">
-          <div className="w-8 h-8 rounded-full gradient-gold flex items-center justify-center text-xs font-bold text-maroon-dark">SP</div>
-          {sidebarOpen && <span className="font-display font-bold text-sm">Admin Panel</span>}
+    <div className="min-h-svh lg:grid lg:grid-cols-[260px_1fr]">
+      {/* Sidebar */}
+      <aside className="sticky top-0 hidden h-svh flex-col border-r border-border bg-card/60 p-4 backdrop-blur lg:flex">
+        <div className="px-2 py-2">
+          <Logo />
         </div>
-        <nav className="flex-1 px-2 space-y-1">
-          {tabs.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              onClick={() => { setActive(id); setMobileSidebarOpen(false); }}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm ${active === id ? "bg-primary-foreground/15 text-gold" : "text-primary-foreground/70 hover:bg-primary-foreground/10"}`}
-            >
-              <Icon className="w-4 h-4 shrink-0" />{sidebarOpen && <span>{label}</span>}
+        <p className="kicker mt-6 px-3">Admin</p>
+        <nav className="mt-3 space-y-1">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button key={id} onClick={() => setTab(id)} className={cn("relative flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition", tab === id ? "text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground")}>
+              {tab === id && <motion.span layoutId="admin-tab" className="absolute inset-0 rounded-2xl bg-muted" transition={{ type: "spring", stiffness: 400, damping: 34 }} />}
+              <Icon className="relative h-4 w-4" />
+              <span className="relative">{label}</span>
+              {id === "orders" && pendingOrders > 0 && <span className="relative ml-auto rounded-full bg-foreground px-2 py-0.5 font-mono text-[10px] text-background">{pendingOrders}</span>}
             </button>
           ))}
         </nav>
-        <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-4 text-primary-foreground/50 hover:text-primary-foreground">{sidebarOpen ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}</button>
+        <div className="mt-auto space-y-1 border-t border-border pt-4">
+          <Link to="/" className="btn-ghost w-full !justify-start">
+            <Store className="h-4 w-4" /> View store
+          </Link>
+          <button onClick={signOut} className="btn-ghost w-full !justify-start text-destructive">
+            <LogOut className="h-4 w-4" /> Sign out
+          </button>
+        </div>
       </aside>
 
-      <main className="flex-1 min-w-0 overflow-y-auto">
-        <div className="sticky top-0 z-10 glass-card-strong border-b border-border px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <button onClick={() => setMobileSidebarOpen(true)} className="md:hidden p-2 rounded-full hover:bg-muted" aria-label="Open menu">
-              <Menu className="w-4 h-4" />
-            </button>
-            <h1 className="font-display text-lg sm:text-xl font-bold capitalize truncate">{active}</h1>
+      <div className="min-w-0">
+        {/* Top bar */}
+        <header className="sticky top-0 z-30 border-b border-border bg-background/80 backdrop-blur-xl">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="lg:hidden">
+                <Logo compact />
+              </div>
+              <div className="min-w-0">
+                <p className="kicker hidden sm:block">Admin · {user?.firstName}</p>
+                <h1 className="truncate text-2xl leading-tight sm:text-3xl">{current.label}</h1>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button onClick={() => void loadAll()} className="btn-icon" aria-label="Refresh data" disabled={loading}>
+                <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
+              </button>
+              <Link to="/" className="btn-icon lg:hidden" aria-label="View store">
+                <Store className="h-4 w-4" />
+              </Link>
+              <button onClick={signOut} className="btn-icon lg:hidden" aria-label="Sign out">
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
           </div>
-          <div className="hidden sm:flex items-center gap-4">
-            <button onClick={() => void loadAll()} className="text-xs text-primary hover:underline">Refresh Data</button>
-            <Link to="/" className="text-xs text-muted-foreground hover:text-foreground">Back to Store</Link>
-            <button onClick={handleLogout} className="text-xs text-destructive hover:underline inline-flex items-center gap-1">
-              <LogOut className="w-3.5 h-3.5" /> Logout
-            </button>
-          </div>
-        </div>
+          <nav className="flex gap-1 overflow-x-auto px-4 pb-3 scrollbar-hide lg:hidden">
+            {TABS.map(({ id, label, icon: Icon }) => (
+              <button key={id} onClick={() => setTab(id)} className={cn("chip shrink-0", tab === id && "chip-active")}>
+                <Icon className="h-3.5 w-3.5" /> {label}
+              </button>
+            ))}
+          </nav>
+        </header>
 
-        <AnimatePresence>
-          {mobileSidebarOpen && (
-            <>
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="fixed inset-0 z-40 bg-foreground/40 backdrop-blur-sm md:hidden"
-                onClick={() => setMobileSidebarOpen(false)}
-              />
-              <motion.aside
-                initial={{ x: "-100%" }}
-                animate={{ x: 0 }}
-                exit={{ x: "-100%" }}
-                transition={{ type: "spring", stiffness: 260, damping: 26 }}
-                className="fixed left-0 top-0 z-50 h-full w-[86vw] max-w-[320px] gradient-maroon text-primary-foreground p-4 sm:p-6 md:hidden overflow-y-auto"
-              >
-                <div className="flex items-center justify-between mb-6">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-full gradient-gold flex items-center justify-center text-xs font-bold text-maroon-dark">SP</div>
-                    <span className="font-display font-bold text-sm">Admin Panel</span>
+        <main className="space-y-6 p-4 sm:p-6 lg:p-8">
+          {loading && !dashboard ? (
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+              {[0, 1, 2, 3].map((key) => (
+                <div key={key} className="skeleton h-32 rounded-[1.5rem]" />
+              ))}
+            </div>
+          ) : (
+            <motion.div key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+              {tab === "overview" && (
+                <>
+                  <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+                    <StatTile label="Revenue" value={formatPrice(dashboard?.stats.totalRevenue || 0)} hint="All time, excluding cancelled" icon={IndianRupee} />
+                    <StatTile label="Orders" value={(dashboard?.stats.orders || 0).toLocaleString("en-IN")} hint={`${pendingOrders} waiting to ship`} icon={Package} />
+                    <StatTile label="Customers" value={(dashboard?.stats.customers || 0).toLocaleString("en-IN")} hint={dashboard?.stats.activeCustomers !== undefined ? `${dashboard.stats.activeCustomers} active account${dashboard.stats.activeCustomers === 1 ? "" : "s"}` : undefined} icon={Users} />
+                    <StatTile label="Products" value={(dashboard?.stats.products || 0).toLocaleString("en-IN")} hint={lowStock.length ? `${lowStock.length} low on stock` : "Stock looks healthy"} icon={Boxes} />
                   </div>
-                  <button onClick={() => setMobileSidebarOpen(false)} className="p-2 rounded-full hover:bg-primary-foreground/10" aria-label="Close menu">
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <nav className="space-y-2">
-                  {tabs.map(({ id, label, icon: Icon }) => (
-                    <button
-                      key={id}
-                      onClick={() => { setActive(id); setMobileSidebarOpen(false); }}
-                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm ${active === id ? "bg-primary-foreground/15 text-gold" : "text-primary-foreground/80 hover:bg-primary-foreground/10"}`}
+                  <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
+                    <Panel title="Revenue">
+                      <RevenueChart data={dashboard?.monthlyRevenue ?? []} />
+                    </Panel>
+                    <Panel
+                      title="Recent orders"
+                      action={
+                        <button onClick={() => setTab("orders")} className="text-xs font-semibold hover:underline">
+                          View all
+                        </button>
+                      }
                     >
-                      <Icon className="w-4 h-4" />
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </nav>
-                <div className="mt-6 border-t border-primary-foreground/20 pt-4 space-y-2">
-                  <button
-                    onClick={() => void loadAll()}
-                    className="w-full flex min-h-11 items-center rounded-2xl px-4 text-sm text-primary-foreground/90 hover:bg-primary-foreground/10"
-                  >
-                    Refresh Data
-                  </button>
-                  <Link
-                    to="/"
-                    className="flex min-h-11 items-center rounded-2xl px-4 text-sm text-primary-foreground/90 hover:bg-primary-foreground/10"
-                  >
-                    Back to Store
-                  </Link>
-                  <button
-                    onClick={handleLogout}
-                    className="w-full flex min-h-11 items-center rounded-2xl px-4 text-sm text-destructive hover:bg-destructive/10"
-                  >
-                    Logout
-                  </button>
-                </div>
-              </motion.aside>
-            </>
-          )}
-        </AnimatePresence>
-
-        <div className="p-4 sm:p-6 lg:p-8">
-          {loading ? <div className="glass-card rounded-2xl p-8 text-center text-muted-foreground">Loading admin dashboard...</div> : (
-            <>
-              {active === "dashboard" && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Admin Overview</p>
-                    <h2 className="font-display text-2xl font-bold">Store Performance</h2>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <span className="px-3 py-1 rounded-full bg-muted">Live updates</span>
-                    <span className="px-3 py-1 rounded-full bg-muted">Auto refresh</span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                  {stats.map(({ label, value, icon: Icon }) => (
-                    <div key={label} className="glass-card rounded-3xl p-5 relative overflow-hidden">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="w-11 h-11 rounded-2xl bg-muted flex items-center justify-center">
-                          <Icon className="w-5 h-5 text-primary" />
-                        </div>
-                        <span className="text-[10px] font-semibold text-green-600 bg-green-100 px-2 py-0.5 rounded-full">Live</span>
-                      </div>
-                      <p className="text-xl sm:text-2xl font-bold break-words">{value}</p>
-                      <p className="text-xs text-muted-foreground mt-1">{label}</p>
-                      <div className="absolute -right-10 -bottom-10 h-24 w-24 rounded-full bg-primary/10" />
-                    </div>
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-[1.3fr_1fr] gap-6">
-                  <div className="glass-card rounded-3xl p-4 sm:p-6 overflow-hidden">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-5">
-                      <h3 className="font-display font-bold">Revenue Overview</h3>
-                      <span className="text-xs text-muted-foreground">Last 6 months</span>
-                    </div>
-                    <div className="h-52 flex items-end gap-1.5 sm:gap-2 overflow-hidden">
-                      {monthlyRevenue.map((m) => (
-                        <div key={m.month} className="flex-1 group h-full flex items-end">
-                          <div
-                            className="w-full gradient-gold rounded-t-2xl relative"
-                            style={{ height: `${Math.max(8, (m.revenue / maxRevenue) * 100)}%` }}
-                          >
-                            <div className="absolute -top-7 left-1/2 -translate-x-1/2 bg-foreground text-background text-[10px] px-1.5 py-0.5 rounded opacity-0 group-hover:opacity-100">
-                              ₹{m.revenue.toLocaleString()}
+                      <ul className="divide-y divide-border px-5 pb-3">
+                        {(dashboard?.recentOrders ?? []).map((order) => (
+                          <li key={order._id} className="flex items-center justify-between gap-3 py-3 text-sm">
+                            <div className="min-w-0">
+                              <p className="truncate font-medium">{order.customer}</p>
+                              <p className="font-mono text-[11px] text-muted-foreground">
+                                {order.id} · {formatDate(order.date)}
+                              </p>
                             </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="flex justify-between gap-1 mt-3 text-[9px] sm:text-[10px] text-muted-foreground">
-                      {monthlyRevenue.map((m) => <span key={m.month}>{m.month}</span>)}
-                    </div>
+                            <div className="flex items-center gap-3">
+                              <span className="font-semibold tabular-nums">{formatPrice(order.amount)}</span>
+                              <StatusChip status={order.status} />
+                            </div>
+                          </li>
+                        ))}
+                        {!dashboard?.recentOrders?.length && <li className="py-6 text-sm text-muted-foreground">No orders yet.</li>}
+                      </ul>
+                    </Panel>
                   </div>
+                  {lowStock.length > 0 && (
+                    <Panel title="Low stock">
+                      <ul className="grid gap-3 px-5 pb-5 sm:grid-cols-2 xl:grid-cols-3">
+                        {lowStock.map((product) => (
+                          <li key={product._id} className="flex items-center gap-3 rounded-2xl border border-border p-3 text-sm">
+                            <div className="relative h-12 w-10 shrink-0 overflow-hidden rounded-lg">
+                              <SmartImage src={product.image} alt="" className="absolute inset-0 h-full w-full object-cover" />
+                            </div>
+                            <p className="min-w-0 flex-1 truncate">{product.name}</p>
+                            <span className={cn("chip !min-h-7", product.stock === 0 ? "border-destructive/40 text-destructive" : "border-gold/40 text-gold")}>{product.stock === 0 ? "Sold out" : `${product.stock} left`}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </Panel>
+                  )}
+                </>
+              )}
 
-                  <div className="glass-card rounded-3xl overflow-hidden">
-                    <div className="p-5 flex items-center justify-between">
-                      <h3 className="font-display font-bold">Recent Orders</h3>
-                      <button onClick={() => setActive("orders")} className="text-xs text-primary hover:underline">View All</button>
-                    </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm min-w-[420px]">
+              {tab === "products" && (
+                <>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <label className="flex h-12 flex-1 items-center gap-2 rounded-full border border-border bg-card px-4">
+                      <Search className="h-4 w-4 text-muted-foreground" />
+                      <input value={productQuery} onChange={(event) => setProductQuery(event.target.value)} placeholder={`Search ${products.length} products`} className="flex-1 bg-transparent text-sm outline-none" aria-label="Search products" />
+                    </label>
+                    <button onClick={() => openEditor()} className="btn-sheen">
+                      <Plus className="h-4 w-4" /> New product
+                    </button>
+                  </div>
+                  <Panel>
+                    <div className="hidden overflow-x-auto md:block">
+                      <table className="w-full min-w-[720px] text-sm">
                         <thead>
-                          <tr className="border-t border-border text-xs text-muted-foreground">
-                            <th className="text-left px-5 py-3">Order ID</th>
-                            <th className="text-left px-5 py-3">Customer</th>
-                            <th className="text-left px-5 py-3">Amount</th>
-                            <th className="text-left px-5 py-3">Status</th>
+                          <tr className="border-b border-border text-left text-xs text-muted-foreground">
+                            <th className="px-5 py-3 font-medium">Product</th>
+                            <th className="px-5 py-3 font-medium">Category</th>
+                            <th className="px-5 py-3 text-right font-medium">Price</th>
+                            <th className="px-5 py-3 text-right font-medium">Stock</th>
+                            <th className="px-5 py-3 text-right font-medium">Rating</th>
+                            <th className="px-5 py-3" />
                           </tr>
                         </thead>
                         <tbody>
-                          {dashboard.recentOrders.map((o) => (
-                            <tr key={o._id} className="border-t border-border">
-                              <td className="px-5 py-3 font-semibold">{o.id}</td>
-                              <td className="px-5 py-3">{o.customer}</td>
-                              <td className="px-5 py-3 font-semibold">₹{o.amount.toLocaleString()}</td>
+                          {filteredProducts.map((product) => (
+                            <tr key={product._id} className="border-b border-border/60 last:border-0 hover:bg-muted/40">
                               <td className="px-5 py-3">
-                                <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${statusColors[o.status] || "bg-muted text-foreground"}`}>{o.status}</span>
+                                <div className="flex items-center gap-3">
+                                  <div className="relative h-12 w-10 shrink-0 overflow-hidden rounded-lg">
+                                    <SmartImage src={product.image} alt="" className="absolute inset-0 h-full w-full object-cover" />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="max-w-[260px] truncate font-medium">{product.name}</p>
+                                    <p className="font-mono text-[11px] text-muted-foreground">{product.sku || "—"}</p>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="px-5 py-3 text-muted-foreground">
+                                {product.category} · {product.occasion}
+                              </td>
+                              <td className="px-5 py-3 text-right font-semibold tabular-nums">{formatPrice(product.price)}</td>
+                              <td className={cn("px-5 py-3 text-right tabular-nums", typeof product.stock === "number" && product.stock <= 5 && "font-semibold text-destructive")}>{product.stock ?? "—"}</td>
+                              <td className="px-5 py-3 text-right tabular-nums text-muted-foreground">
+                                {product.reviews ? `${product.rating.toFixed(1)} (${product.reviews})` : "—"}
+                              </td>
+                              <td className="px-5 py-3">
+                                <div className="flex justify-end gap-1">
+                                  <button onClick={() => openEditor(product)} className="btn-icon !h-9 !w-9 border-0" aria-label={`Edit ${product.name}`}>
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button onClick={() => void removeProduct(product)} className="btn-icon !h-9 !w-9 border-0 text-destructive" aria-label={`Delete ${product.name}`}>
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
-                  </div>
-                </div>
-              </motion.div>}
+                    <ul className="divide-y divide-border md:hidden">
+                      {filteredProducts.map((product) => (
+                        <li key={product._id} className="flex gap-3 p-4">
+                          <div className="relative h-20 w-16 shrink-0 overflow-hidden rounded-xl">
+                            <SmartImage src={product.image} alt="" className="absolute inset-0 h-full w-full object-cover" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-medium">{product.name}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {product.category} · Stock {product.stock ?? "—"}
+                            </p>
+                            <p className="mt-1 font-semibold">{formatPrice(product.price)}</p>
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <button onClick={() => openEditor(product)} className="btn-icon !h-9 !w-9" aria-label={`Edit ${product.name}`}>
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button onClick={() => void removeProduct(product)} className="btn-icon !h-9 !w-9 text-destructive" aria-label={`Delete ${product.name}`}>
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    {!filteredProducts.length && <p className="p-6 text-center text-sm text-muted-foreground">No products match.</p>}
+                  </Panel>
+                </>
+              )}
 
-              {active === "products" && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Catalog Manager</p>
-                    <h2 className="font-display text-lg font-bold">All Products ({products.length})</h2>
-                  </div>
-                  <button onClick={resetProduct} className="btn-gold text-sm flex items-center gap-2">
-                    <Plus className="w-4 h-4" /> Add Product
-                  </button>
-                </div>
-
-                  <div className="glass-card rounded-3xl p-4 sm:p-5">
-                  <h3 className="font-display font-bold mb-4">{editingProduct ? "Edit Product" : "Create Product"}</h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {productTextFields.map((f) => (
-                      <div key={f} className={f === "image" || f === "size" ? "md:col-span-2" : ""}>
-                        <label className="text-xs font-semibold mb-1.5 block capitalize">{f}</label>
-                        <input value={productForm[f]} onChange={(e) => setField(f, e.target.value)} className="w-full bg-muted rounded-2xl px-4 py-3 text-sm outline-none focus:ring-2 ring-primary/30" />
-                      </div>
-                    ))}
-                    <div className="md:col-span-2">
-                      <label className="text-xs font-semibold mb-1.5 block">Description</label>
-                      <textarea value={productForm.description} onChange={(e) => setField("description", e.target.value)} rows={3} className="w-full bg-muted rounded-2xl px-4 py-3 text-sm outline-none focus:ring-2 ring-primary/30" />
+              {tab === "orders" && (
+                <>
+                  <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+                    <label className="flex h-12 flex-1 items-center gap-2 rounded-full border border-border bg-card px-4">
+                      <Search className="h-4 w-4 text-muted-foreground" />
+                      <input value={orderQuery} onChange={(event) => setOrderQuery(event.target.value)} placeholder="Search by order ID, name or email" className="flex-1 bg-transparent text-sm outline-none" aria-label="Search orders" />
+                    </label>
+                    <div className="flex gap-2 overflow-x-auto scrollbar-hide">
+                      {(["", ...ORDER_STATUSES] as Array<OrderStatus | "">).map((status) => (
+                        <button key={status || "all"} onClick={() => setOrderFilter(status)} className={cn("chip shrink-0", orderFilter === status && "chip-active")}>
+                          {status || "All"} <span className="font-mono text-[10px] opacity-60">{status ? orders.filter((order) => order.orderStatus === status).length : orders.length}</span>
+                        </button>
+                      ))}
                     </div>
-                    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={productForm.isNew} onChange={(e) => setField("isNew", e.target.checked)} /> Mark as New</label>
                   </div>
-                  <div className="flex flex-wrap gap-3 mt-5">
-                    <button onClick={saveProduct} disabled={saving} className="btn-gold text-sm disabled:opacity-60">{saving ? "Saving..." : editingProduct ? "Update Product" : "Create Product"}</button>
-                    <button onClick={resetProduct} className="px-4 py-2 rounded-2xl border border-border text-sm hover:bg-muted">Clear</button>
-                  </div>
-                </div>
-
-                <div className="glass-card rounded-3xl overflow-hidden">
-                  <div className="hidden md:block overflow-x-auto">
-                    <table className="w-full text-sm min-w-[680px]">
-                      <thead><tr className="border-b border-border text-xs text-muted-foreground"><th className="text-left px-5 py-3">Product</th><th className="text-left px-5 py-3">Category</th><th className="text-left px-5 py-3">Price</th><th className="text-left px-5 py-3">Stock</th><th className="text-left px-5 py-3">Actions</th></tr></thead>
-                      <tbody>{products.map((p) => <tr key={p._id} className="border-b border-border hover:bg-muted/50"><td className="px-5 py-3"><div className="flex items-center gap-3"><img src={p.image} alt="" className="w-10 h-12 object-cover rounded-lg" /><div><p className="font-semibold line-clamp-1 max-w-[220px]">{p.name}</p><p className="text-xs text-muted-foreground">{p.sku || "No SKU"}</p></div></div></td><td className="px-5 py-3 text-muted-foreground">{p.category}</td><td className="px-5 py-3 font-semibold">₹{p.price.toLocaleString()}</td><td className="px-5 py-3">{p.stock ?? 0}</td><td className="px-5 py-3"><div className="flex gap-1"><button onClick={() => editProduct(p)} className="p-1.5 rounded-lg hover:bg-muted"><Pencil className="w-3.5 h-3.5" /></button><button onClick={() => void removeProduct(p._id)} className="p-1.5 rounded-lg hover:bg-destructive/10 text-destructive"><Trash2 className="w-3.5 h-3.5" /></button></div></td></tr>)}</tbody>
-                    </table>
-                  </div>
-                  <div className="grid gap-4 p-5 md:hidden">{products.map((p) => <div key={p._id} className="border border-border rounded-2xl p-4 space-y-3"><div className="flex items-start gap-3"><img src={p.image} alt="" className="w-12 h-16 object-cover rounded-lg" /><div><p className="font-semibold">{p.name}</p><p className="text-xs text-muted-foreground">{p.category}</p><p className="text-xs text-muted-foreground">SKU: {p.sku || "No SKU"}</p></div></div><div className="flex items-center justify-between text-sm"><span className="font-semibold">₹{p.price.toLocaleString()}</span><span className="text-muted-foreground">Stock: {p.stock ?? 0}</span></div><div className="flex gap-2"><button onClick={() => editProduct(p)} className="px-3 py-1.5 rounded-xl bg-muted text-xs">Edit</button><button onClick={() => void removeProduct(p._id)} className="px-3 py-1.5 rounded-xl bg-destructive/10 text-destructive text-xs">Delete</button></div></div>)}</div>
-                </div>
-              </motion.div>}
-
-              {active === "orders" && (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-                  <div>
-                    <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Fulfillment</p>
-                    <h2 className="font-display text-lg font-bold">Order Management</h2>
-                  </div>
-                  <div className="glass-card rounded-3xl overflow-hidden">
-                    <div className="hidden md:block overflow-x-auto">
-                      <table className="w-full text-sm min-w-[820px]"><thead><tr className="border-b border-border text-xs text-muted-foreground"><th className="text-left px-5 py-3">Order ID</th><th className="text-left px-5 py-3">Customer</th><th className="text-left px-5 py-3">Items</th><th className="text-left px-5 py-3">Amount</th><th className="text-left px-5 py-3">Status</th><th className="text-left px-5 py-3">Date</th></tr></thead><tbody>{orders.map((o) => <tr key={o._id} className="border-b border-border hover:bg-muted/50"><td className="px-5 py-3 font-semibold">{o.orderId}</td><td className="px-5 py-3"><div><p>{o.userId ? `${o.userId.firstName} ${o.userId.lastName}` : "Guest User"}</p><p className="text-xs text-muted-foreground">{o.userId?.email}</p></div></td><td className="px-5 py-3 text-xs text-muted-foreground">{(o.items || []).slice(0,2).map((i)=>`${i.name} x${i.quantity}`).join(", ")}</td><td className="px-5 py-3 font-semibold">₹{o.total.toLocaleString()}</td><td className="px-5 py-3"><select value={o.orderStatus} onChange={(e)=>void updateOrderStatus(o._id,e.target.value)} className={`px-2 py-1 rounded-full text-xs font-semibold border-0 ${statusColors[o.orderStatus] || "bg-muted text-foreground"}`}>{["Ordered","Processing","Shipped","Delivered","Cancelled"].map((s)=><option key={s} value={s}>{s}</option>)}</select></td><td className="px-5 py-3 text-muted-foreground">{new Date(o.createdAt).toLocaleDateString()}</td></tr>)}</tbody></table></div>
-                    <div className="grid gap-4 p-5 md:hidden">{orders.map((o) => <div key={o._id} className="border border-border rounded-2xl p-4 space-y-3"><div className="flex items-center justify-between"><p className="font-semibold">{o.orderId}</p><span className="text-xs text-muted-foreground">{new Date(o.createdAt).toLocaleDateString()}</span></div><div><p className="text-sm">{o.userId ? `${o.userId.firstName} ${o.userId.lastName}` : "Guest User"}</p><p className="text-xs text-muted-foreground">{o.userId?.email}</p></div><p className="text-xs text-muted-foreground">{(o.items || []).slice(0,2).map((i)=>`${i.name} x${i.quantity}`).join(", ")}</p><div className="flex items-center justify-between"><span className="font-semibold">₹{o.total.toLocaleString()}</span><select value={o.orderStatus} onChange={(e)=>void updateOrderStatus(o._id,e.target.value)} className={`px-2 py-1 rounded-full text-xs font-semibold border-0 ${statusColors[o.orderStatus] || "bg-muted text-foreground"}`}>{["Ordered","Processing","Shipped","Delivered","Cancelled"].map((s)=><option key={s} value={s}>{s}</option>)}</select></div></div>)}</div>
-                  </div>
-                </motion.div>
+                  <Panel>
+                    <ul className="divide-y divide-border">
+                      {filteredOrders.map((order) => (
+                        <li key={order._id} className="grid gap-3 p-4 sm:p-5 md:grid-cols-[1.2fr_1.4fr_auto_auto] md:items-center">
+                          <div className="min-w-0">
+                            <p className="font-mono text-sm font-semibold">{order.orderId || order._id.slice(-8).toUpperCase()}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {formatDate(order.createdAt)} · {PAYMENT_LABELS[order.paymentMethod || "cod"] || "Cash"} on delivery
+                            </p>
+                          </div>
+                          <div className="min-w-0 text-sm">
+                            <p className="truncate font-medium">{order.userId ? `${order.userId.firstName} ${order.userId.lastName}` : "Deleted account"}</p>
+                            <p className="truncate text-xs text-muted-foreground">{(order.items || []).map((item) => `${item.name} ×${item.quantity}`).join(", ")}</p>
+                          </div>
+                          <p className="font-semibold tabular-nums md:text-right">{formatPrice(order.total)}</p>
+                          <select value={order.orderStatus} onChange={(event) => void updateOrderStatus(order, event.target.value as OrderStatus)} className={cn("input !h-10 !w-auto !rounded-full text-xs font-semibold", STATUS_STYLES[order.orderStatus])} aria-label="Order status">
+                            {ORDER_STATUSES.map((status) => (
+                              <option key={status} value={status}>
+                                {status}
+                              </option>
+                            ))}
+                          </select>
+                        </li>
+                      ))}
+                      {!filteredOrders.length && <li className="p-6 text-center text-sm text-muted-foreground">No orders match.</li>}
+                    </ul>
+                  </Panel>
+                </>
               )}
 
-              {active === "customers" && (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-                  <div>
-                    <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Audience</p>
-                    <h2 className="font-display text-lg font-bold">Customer Management</h2>
-                  </div>
-                  <div className="glass-card rounded-3xl overflow-hidden">
-                    <div className="hidden md:block overflow-x-auto"><table className="w-full text-sm min-w-[820px]"><thead><tr className="border-b border-border text-xs text-muted-foreground"><th className="text-left px-5 py-3">Customer</th><th className="text-left px-5 py-3">Role</th><th className="text-left px-5 py-3">Orders</th><th className="text-left px-5 py-3">Spent</th><th className="text-left px-5 py-3">Status</th><th className="text-left px-5 py-3">Actions</th></tr></thead><tbody>{customers.map((c) => <tr key={c._id} className="border-b border-border hover:bg-muted/50"><td className="px-5 py-3"><div><p className="font-semibold">{c.firstName} {c.lastName}</p><p className="text-xs text-muted-foreground">{c.email}</p><p className="text-xs text-muted-foreground">{c.phone || "No phone"}</p></div></td><td className="px-5 py-3"><select value={c.role} onChange={(e)=>void updateCustomer(c._id,{ role:e.target.value })} className="bg-muted rounded-xl px-2 py-1 text-xs"><option value="user">User</option><option value="admin">Admin</option></select></td><td className="px-5 py-3">{c.ordersCount}</td><td className="px-5 py-3 font-semibold">₹{c.totalSpent.toLocaleString()}</td><td className="px-5 py-3"><span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.isActive === false ? "bg-destructive/10 text-destructive" : "bg-green-100 text-green-600"}`}>{c.isActive === false ? "Disabled" : "Active"}</span></td><td className="px-5 py-3"><div className="flex gap-2"><button onClick={()=>void updateCustomer(c._id,{ isActive:c.isActive === false })} className="text-xs text-primary hover:underline">{c.isActive === false ? "Enable" : "Disable"}</button>{c._id !== user?.id && <button onClick={()=>void removeCustomer(c._id)} className="text-xs text-destructive hover:underline">Delete</button>}</div></td></tr>)}</tbody></table></div>
-                    <div className="grid gap-4 p-5 md:hidden">{customers.map((c) => <div key={c._id} className="border border-border rounded-2xl p-4 space-y-3"><div><p className="font-semibold">{c.firstName} {c.lastName}</p><p className="text-xs text-muted-foreground">{c.email}</p><p className="text-xs text-muted-foreground">{c.phone || "No phone"}</p></div><div className="flex items-center justify-between"><span className="text-xs text-muted-foreground">Orders</span><span className="text-sm font-semibold">{c.ordersCount}</span></div><div className="flex items-center justify-between"><span className="text-xs text-muted-foreground">Spent</span><span className="text-sm font-semibold">₹{c.totalSpent.toLocaleString()}</span></div><div className="flex items-center justify-between"><select value={c.role} onChange={(e)=>void updateCustomer(c._id,{ role:e.target.value })} className="bg-muted rounded-xl px-2 py-1 text-xs"><option value="user">User</option><option value="admin">Admin</option></select><span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.isActive === false ? "bg-destructive/10 text-destructive" : "bg-green-100 text-green-600"}`}>{c.isActive === false ? "Disabled" : "Active"}</span></div><div className="flex gap-2"><button onClick={()=>void updateCustomer(c._id,{ isActive:c.isActive === false })} className="text-xs text-primary">{c.isActive === false ? "Enable" : "Disable"}</button>{c._id !== user?.id && <button onClick={()=>void removeCustomer(c._id)} className="text-xs text-destructive">Delete</button>}</div></div>)}</div>
-                  </div>
-                </motion.div>
+              {tab === "customers" && (
+                <Panel>
+                  <ul className="divide-y divide-border">
+                    {customers.map((customer) => {
+                      const self = customer._id === user?.id;
+                      const disabled = customer.isActive === false;
+                      return (
+                        <li key={customer._id} className="grid gap-3 p-4 sm:p-5 md:grid-cols-[1.5fr_auto_auto_auto] md:items-center">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-semibold">
+                              {customer.firstName.charAt(0)}
+                              {customer.lastName.charAt(0)}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate font-medium">
+                                {customer.firstName} {customer.lastName} {self && <span className="text-xs text-muted-foreground">(you)</span>}
+                              </p>
+                              <p className="truncate text-xs text-muted-foreground">
+                                {customer.email}
+                                {customer.phone && ` · ${customer.phone}`}
+                              </p>
+                            </div>
+                          </div>
+                          <p className="text-sm text-muted-foreground md:text-right">
+                            <span className="font-semibold text-foreground tabular-nums">{customer.ordersCount || 0}</span> orders · <span className="font-semibold text-foreground tabular-nums">{formatPrice(customer.totalSpent || 0)}</span>
+                          </p>
+                          <select value={customer.role} disabled={self} onChange={(event) => void updateCustomer(customer, { role: event.target.value as AdminUser["role"] })} className="input !h-10 !w-auto !rounded-full text-xs" aria-label="Role">
+                            <option value="user">Customer</option>
+                            <option value="admin">Admin</option>
+                          </select>
+                          <div className="flex items-center gap-2">
+                            <button onClick={() => void updateCustomer(customer, { isActive: disabled })} disabled={self} className={cn("chip", disabled ? "border-destructive/40 text-destructive" : "border-success/40 text-success")}>
+                              {disabled ? "Disabled" : "Active"}
+                            </button>
+                            {!self && (
+                              <button onClick={() => void removeCustomer(customer)} className="btn-icon !h-9 !w-9 border-0 text-destructive" aria-label={`Delete ${customer.firstName}`}>
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                    {!customers.length && <li className="p-6 text-center text-sm text-muted-foreground">No customers yet.</li>}
+                  </ul>
+                </Panel>
               )}
 
-              {active === "analytics" && (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-                  <div className="relative overflow-hidden rounded-3xl gradient-maroon p-6 md:p-8 text-primary-foreground">
-                    <div className="absolute -right-12 -top-12 h-40 w-40 rounded-full bg-gold/25 blur-3xl" />
-                    <div className="absolute -left-16 bottom-0 h-44 w-44 rounded-full bg-primary/25 blur-3xl" />
-                    <div className="relative z-10 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+              {tab === "analytics" && (
+                <>
+                  <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+                    <StatTile label="Average order value" value={formatPrice(Math.round(analytics?.overview.averageOrderValue || 0))} icon={IndianRupee} />
+                    <StatTile label="Total orders" value={(analytics?.overview.totalOrders || 0).toLocaleString("en-IN")} icon={Package} />
+                    <StatTile label="Customers" value={(analytics?.overview.totalCustomers || 0).toLocaleString("en-IN")} icon={Users} />
+                    <StatTile
+                      label="Orders per customer"
+                      value={analytics?.overview.totalCustomers ? (analytics.overview.totalOrders / analytics.overview.totalCustomers).toFixed(1) : "0.0"}
+                      icon={BarChart3}
+                    />
+                  </div>
+                  <div className="grid gap-6 xl:grid-cols-2">
+                    <Panel title="Orders by status">
+                      <p className="px-5 pb-4 text-xs text-muted-foreground">Number of orders in each status</p>
+                      <BarList rows={statusRows} empty="No orders yet." />
+                    </Panel>
+                    <Panel title="Products by category">
+                      <p className="px-5 pb-4 text-xs text-muted-foreground">Number of products listed in each category</p>
+                      <BarList rows={categoryRows} empty="No products yet." />
+                    </Panel>
+                  </div>
+                  <Panel title="Top sellers">
+                    <p className="px-5 pb-4 text-xs text-muted-foreground">Revenue by product, excluding cancelled orders</p>
+                    <BarList rows={topRows} format={formatPrice} empty="No sales yet." />
+                  </Panel>
+                </>
+              )}
+
+              {tab === "settings" && (
+                <div className="grid gap-6 xl:grid-cols-[1.3fr_1fr]">
+                  <Panel title="Your profile">
+                    <form onSubmit={saveSettings} className="grid gap-4 px-5 pb-5 sm:grid-cols-2">
                       <div>
-                        <p className="text-[11px] uppercase tracking-[0.24em] text-primary-foreground/60">Store Pulse</p>
-                        <h2 className="font-display text-2xl md:text-3xl font-bold">Analytics Snapshot</h2>
-                        <p className="text-sm text-primary-foreground/70 mt-1">Track live performance, customer flow, and demand signals.</p>
+                        <label htmlFor="admin-first" className="label">First name</label>
+                        <input id="admin-first" value={settings.firstName} onChange={(event) => setSettings((value) => ({ ...value, firstName: event.target.value }))} className="input" />
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        <span className="px-3 py-1 rounded-full bg-primary-foreground/15 text-xs">Live metrics</span>
-                        <span className="px-3 py-1 rounded-full bg-primary-foreground/15 text-xs">Admin view</span>
+                      <div>
+                        <label htmlFor="admin-last" className="label">Last name</label>
+                        <input id="admin-last" value={settings.lastName} onChange={(event) => setSettings((value) => ({ ...value, lastName: event.target.value }))} className="input" />
                       </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                    <div className="glass-card rounded-3xl p-5 relative overflow-hidden">
-                      <div className="flex items-center justify-between">
-                        <p className="text-xs uppercase tracking-wider text-muted-foreground">Avg Order Value</p>
-                        <div className="w-9 h-9 rounded-xl bg-gold/10 flex items-center justify-center">
-                          <DollarSign className="w-4 h-4 text-gold-dark" />
-                        </div>
+                      <div>
+                        <label htmlFor="admin-phone" className="label">Phone</label>
+                        <input id="admin-phone" value={settings.phone} onChange={(event) => setSettings((value) => ({ ...value, phone: event.target.value }))} className="input" />
                       </div>
-                      <p className="text-2xl font-bold mt-3">₹{averageOrderValue.toLocaleString()}</p>
-                      <p className="text-xs text-muted-foreground mt-1">Revenue per order</p>
-                      <div className="absolute -right-10 -bottom-10 h-24 w-24 rounded-full bg-gold/10" />
-                    </div>
-                    <div className="glass-card rounded-3xl p-5 relative overflow-hidden">
-                      <div className="flex items-center justify-between">
-                        <p className="text-xs uppercase tracking-wider text-muted-foreground">Total Orders</p>
-                        <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center">
-                          <Package className="w-4 h-4 text-primary" />
-                        </div>
+                      <div>
+                        <label htmlFor="admin-email" className="label">Email</label>
+                        <input id="admin-email" value={user?.email || ""} disabled className="input opacity-60" />
                       </div>
-                      <p className="text-2xl font-bold mt-3">{totalOrders.toLocaleString()}</p>
-                      <p className="text-xs text-muted-foreground mt-1">Across all channels</p>
-                      <div className="absolute -right-10 -bottom-10 h-24 w-24 rounded-full bg-primary/10" />
-                    </div>
-                    <div className="glass-card rounded-3xl p-5 relative overflow-hidden">
-                      <div className="flex items-center justify-between">
-                        <p className="text-xs uppercase tracking-wider text-muted-foreground">Total Customers</p>
-                        <div className="w-9 h-9 rounded-xl bg-green-100 flex items-center justify-center">
-                          <Users className="w-4 h-4 text-green-600" />
-                        </div>
+                      <div className="sm:col-span-2">
+                        <button type="submit" className="btn-primary">Save profile</button>
                       </div>
-                      <p className="text-2xl font-bold mt-3">{totalCustomers.toLocaleString()}</p>
-                      <p className="text-xs text-muted-foreground mt-1">Active buyers</p>
-                      <div className="absolute -right-10 -bottom-10 h-24 w-24 rounded-full bg-green-200/40" />
-                    </div>
-                    <div className="glass-card rounded-3xl p-5 relative overflow-hidden">
-                      <div className="flex items-center justify-between">
-                        <p className="text-xs uppercase tracking-wider text-muted-foreground">Orders per Customer</p>
-                        <div className="w-9 h-9 rounded-xl bg-muted flex items-center justify-center">
-                          <BarChart3 className="w-4 h-4 text-foreground" />
-                        </div>
-                      </div>
-                      <p className="text-2xl font-bold mt-3">{ordersPerCustomer}</p>
-                      <p className="text-xs text-muted-foreground mt-1">Engagement depth</p>
-                      <div className="absolute -right-10 -bottom-10 h-24 w-24 rounded-full bg-foreground/10" />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 xl:grid-cols-[1.1fr_1fr] gap-6">
-                    <div className="glass-card rounded-3xl p-6">
-                      <div className="flex items-center justify-between mb-4">
-                        <h3 className="font-display font-bold">Order Status Breakdown</h3>
-                        <span className="text-xs text-muted-foreground">{statusTotal.toLocaleString()} orders</span>
-                      </div>
-                      <div className="space-y-4">
-                        {statusEntries.map(([status, value]) => {
-                          const count = Number(value || 0);
-                          const percent = statusTotal ? Math.round((count / statusTotal) * 100) : 0;
-                          return (
-                            <div key={status} className="space-y-2">
-                              <div className="flex items-center justify-between">
-                                <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${statusColors[status] || "bg-muted text-foreground"}`}>{status}</span>
-                                <span className="text-sm font-semibold">{count}</span>
-                              </div>
-                              <div className="h-2 rounded-full bg-muted overflow-hidden">
-                                <div className="h-full gradient-gold" style={{ width: `${percent}%` }} />
-                              </div>
-                            </div>
-                          );
-                        })}
-                        {!statusEntries.length && <p className="text-sm text-muted-foreground">No status data yet.</p>}
-                      </div>
-                    </div>
-
-                    <div className="glass-card rounded-3xl p-6">
-                      <div className="flex items-center justify-between mb-4">
-                        <h3 className="font-display font-bold">Category Distribution</h3>
-                        <span className="text-xs text-muted-foreground">{categoryTotal.toLocaleString()} items</span>
-                      </div>
-                      <div className="space-y-4">
-                        {categoryEntries.map(([category, value]) => {
-                          const count = Number(value || 0);
-                          const percent = categoryTotal ? Math.round((count / categoryTotal) * 100) : 0;
-                          return (
-                            <div key={category} className="space-y-2">
-                              <div className="flex items-center justify-between">
-                                <span className="text-sm font-medium">{category}</span>
-                                <span className="text-sm font-semibold">{count}</span>
-                              </div>
-                              <div className="h-2 rounded-full bg-muted overflow-hidden">
-                                <div className="h-full gradient-maroon" style={{ width: `${percent}%` }} />
-                              </div>
-                            </div>
-                          );
-                        })}
-                        {!categoryEntries.length && <p className="text-sm text-muted-foreground">No category data yet.</p>}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="glass-card rounded-3xl p-6">
-                    <div className="flex items-center justify-between mb-4">
-                      <h3 className="font-display font-bold">Top Selling Products</h3>
-                      <span className="text-xs text-muted-foreground">{topProducts.length} products</span>
-                    </div>
-                    <div className="space-y-4">
-                      {topProducts.map((product, index: number) => (
-                        <div key={product.name} className="flex flex-col gap-3 border-b border-border pb-4 last:border-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
-                          <div className="flex items-start gap-3">
-                            <div className="w-8 h-8 rounded-full gradient-gold text-maroon-dark text-xs font-bold flex items-center justify-center">
-                              {index + 1}
-                            </div>
-                            <div>
-                              <p className="font-semibold">{product.name}</p>
-                              <p className="text-xs text-muted-foreground">{product.quantity} units sold</p>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-3">
-                            <div className="h-2 w-28 rounded-full bg-muted overflow-hidden">
-                              <div
-                                className="h-full gradient-gold"
-                                style={{ width: `${Math.min(100, Math.round((Number(product.revenue || 0) / (topRevenue || 1)) * 100))}%` }}
-                              />
-                            </div>
-                            <span className="font-semibold">₹{Number(product.revenue || 0).toLocaleString()}</span>
-                          </div>
+                    </form>
+                  </Panel>
+                  <Panel title="Store at a glance">
+                    <dl className="space-y-3 px-5 pb-5 text-sm">
+                      {[
+                        ["Products", dashboard?.stats.products ?? 0],
+                        ["Customers", dashboard?.stats.customers ?? 0],
+                        ["Orders", dashboard?.stats.orders ?? 0],
+                        ["Revenue", formatPrice(dashboard?.stats.totalRevenue ?? 0)],
+                      ].map(([label, value]) => (
+                        <div key={label} className="flex justify-between border-b border-border/60 pb-3 last:border-0">
+                          <dt className="text-muted-foreground">{label}</dt>
+                          <dd className="font-semibold tabular-nums">{value}</dd>
                         </div>
                       ))}
-                      {!topProducts.length && <p className="text-sm text-muted-foreground">No sales data yet.</p>}
-                    </div>
-                  </div>
-                </motion.div>
+                    </dl>
+                  </Panel>
+                </div>
               )}
-
-              {active === "settings" && (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-                  <div>
-                    <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Preferences</p>
-                    <h2 className="font-display text-lg font-bold">Admin Profile Settings</h2>
-                  </div>
-                  <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-6">
-                    <div className="glass-card rounded-3xl p-6">
-                      <h3 className="font-display font-bold mb-6">Profile Details</h3>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div><label className="text-xs font-semibold mb-1.5 block">First Name</label><input value={settingsForm.firstName} onChange={(e)=>setSettingsForm((p)=>({...p,firstName:e.target.value}))} className="w-full bg-muted rounded-2xl px-4 py-3 text-sm outline-none focus:ring-2 ring-primary/30" /></div>
-                        <div><label className="text-xs font-semibold mb-1.5 block">Last Name</label><input value={settingsForm.lastName} onChange={(e)=>setSettingsForm((p)=>({...p,lastName:e.target.value}))} className="w-full bg-muted rounded-2xl px-4 py-3 text-sm outline-none focus:ring-2 ring-primary/30" /></div>
-                        <div><label className="text-xs font-semibold mb-1.5 block">Phone</label><input value={settingsForm.phone} onChange={(e)=>setSettingsForm((p)=>({...p,phone:e.target.value}))} className="w-full bg-muted rounded-2xl px-4 py-3 text-sm outline-none focus:ring-2 ring-primary/30" /></div>
-                        <div><label className="text-xs font-semibold mb-1.5 block">Email</label><input value={user?.email || ""} disabled className="w-full bg-muted rounded-2xl px-4 py-3 text-sm opacity-70" /></div>
-                      </div>
-                      <button onClick={saveSettings} className="btn-gold mt-6 text-sm">Save Settings</button>
-                    </div>
-                    <div className="glass-card rounded-3xl p-6">
-                      <h3 className="font-display font-bold mb-4">Live Store Summary</h3>
-                      <div className="space-y-4 text-sm"><div className="flex justify-between"><span className="text-muted-foreground">Products in database</span><span className="font-semibold">{dashboard?.stats.products}</span></div><div className="flex justify-between"><span className="text-muted-foreground">Customers in database</span><span className="font-semibold">{dashboard?.stats.customers}</span></div><div className="flex justify-between"><span className="text-muted-foreground">Orders in database</span><span className="font-semibold">{dashboard?.stats.orders}</span></div><div className="flex justify-between"><span className="text-muted-foreground">Total revenue</span><span className="font-semibold">₹{dashboard?.stats.totalRevenue.toLocaleString()}</span></div></div>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </>
+            </motion.div>
           )}
-        </div>
-      </main>
+        </main>
+      </div>
+
+      {/* Product editor drawer */}
+      <AnimatePresence>
+        {editor && (
+          <>
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setEditor(null)} className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm" />
+            <motion.form
+              onSubmit={saveProduct}
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ type: "spring", stiffness: 300, damping: 32 }}
+              className="surface-strong fixed inset-y-2 right-2 z-[71] flex w-[min(560px,calc(100vw-1rem))] flex-col overflow-hidden"
+              aria-label={editor.id ? "Edit product" : "New product"}
+            >
+              <div className="flex items-center justify-between border-b border-border px-6 py-4">
+                <h2 className="text-3xl">{editor.id ? "Edit product" : "New product"}</h2>
+                <button type="button" onClick={() => setEditor(null)} className="btn-icon" aria-label="Close">
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <div className="flex-1 space-y-4 overflow-y-auto p-6">
+                <div className="flex gap-4">
+                  <div className="relative h-32 w-24 shrink-0 overflow-hidden rounded-2xl border border-border bg-muted">
+                    {editor.form.image ? <SmartImage key={editor.form.image} src={editor.form.image} alt="Preview" className="absolute inset-0 h-full w-full object-cover" /> : <span className="absolute inset-0 flex items-center justify-center text-[10px] text-muted-foreground">Preview</span>}
+                  </div>
+                  <div className="flex-1 space-y-3">
+                    <div>
+                      <label htmlFor="p-name" className="label">Name</label>
+                      <input id="p-name" value={editor.form.name} onChange={(event) => setEditor((value) => value && { ...value, form: { ...value.form, name: event.target.value } })} className="input" required />
+                    </div>
+                    <div>
+                      <label htmlFor="p-image" className="label">Image URL</label>
+                      <input id="p-image" type="url" value={editor.form.image} onChange={(event) => setEditor((value) => value && { ...value, form: { ...value.form, image: event.target.value } })} placeholder="https://…" className="input" required />
+                    </div>
+                  </div>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {(
+                    [
+                      ["price", "Price (₹)", "number"],
+                      ["originalPrice", "MRP (₹)", "number"],
+                      ["category", "Category", "text"],
+                      ["occasion", "Occasion", "text"],
+                      ["color", "Colour", "text"],
+                      ["stock", "Stock", "number"],
+                      ["sku", "SKU (auto if empty)", "text"],
+                      ["badge", "Badge (optional)", "text"],
+                    ] as Array<[keyof ProductForm, string, string]>
+                  ).map(([key, label, type]) => (
+                    <div key={key}>
+                      <label htmlFor={`p-${key}`} className="label">{label}</label>
+                      <input
+                        id={`p-${key}`}
+                        type={type}
+                        min={type === "number" ? 0 : undefined}
+                        value={String(editor.form[key])}
+                        onChange={(event) => setEditor((value) => value && { ...value, form: { ...value.form, [key]: event.target.value } })}
+                        className="input"
+                      />
+                    </div>
+                  ))}
+                  <div className="sm:col-span-2">
+                    <label htmlFor="p-size" className="label">Sizes (comma separated)</label>
+                    <input id="p-size" value={editor.form.size} onChange={(event) => setEditor((value) => value && { ...value, form: { ...value.form, size: event.target.value } })} placeholder="S, M, L, XL or Free Size" className="input" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="p-desc" className="label">Description</label>
+                    <textarea id="p-desc" rows={4} value={editor.form.description} onChange={(event) => setEditor((value) => value && { ...value, form: { ...value.form, description: event.target.value } })} className="input" />
+                  </div>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={editor.form.isNew} onChange={(event) => setEditor((value) => value && { ...value, form: { ...value.form, isNew: event.target.checked } })} className="h-4 w-4 accent-[hsl(var(--rose))]" />
+                    Show "New in" badge
+                  </label>
+                </div>
+              </div>
+              <div className="flex gap-2 border-t border-border p-4">
+                <button type="button" onClick={() => setEditor(null)} className="btn-outline flex-1">
+                  Cancel
+                </button>
+                <button type="submit" disabled={saving} className="btn-primary flex-[2]">
+                  {saving && <Spinner className="h-4 w-4" />} {editor.id ? "Save changes" : "Create product"}
+                </button>
+              </div>
+            </motion.form>
+          </>
+        )}
+      </AnimatePresence>
     </div>
   );
 };
