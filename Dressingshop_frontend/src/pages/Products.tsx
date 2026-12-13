@@ -38,7 +38,9 @@ const Products = () => {
   const maxPrice = useMemo(() => Math.max(1000, ...products.map((product) => product.price)), [products]);
   const priceCap = Number(params.get("max")) || maxPrice;
 
-  useEffect(() => setSearchDraft(query), [query]);
+  useEffect(() => {
+    setSearchDraft(query);
+  }, [query]);
 
   const update = (key: string, value?: string) => {
     const next = new URLSearchParams(params);
@@ -160,7 +162,7 @@ const Products = () => {
         kicker="The collection"
         title={
           <>
-            Shop <span className="italic text-sheen">everything</span>
+            Shop <span className="italic text-sheen">{category || "everything"}</span>
           </>
         }
         description={isLoading ? "Loading the latest styles…" : `${products.length} styles across ${options.categories.length} collections — filter by mood, colour and budget.`}
@@ -170,7 +172,7 @@ const Products = () => {
       <div className="sticky top-[76px] z-30 sm:top-[84px]">
         <div className="container py-3">
           <div className="surface-strong flex flex-wrap items-center gap-2 !rounded-[1.75rem] p-2">
-            <label className="flex h-11 min-w-0 flex-1 basis-56 items-center gap-2 rounded-full bg-muted/60 px-4">
+            <label className="field-focus flex h-11 min-w-0 flex-1 basis-56 items-center gap-2 rounded-full border border-transparent bg-muted/60 px-4">
               <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
               <input
                 value={searchDraft}

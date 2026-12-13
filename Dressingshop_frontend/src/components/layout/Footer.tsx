@@ -48,7 +48,7 @@ const Newsletter = () => {
   };
 
   return (
-    <form onSubmit={submit} className="flex w-full max-w-md items-center gap-2 rounded-full border border-border bg-background/50 p-1.5 pl-5">
+    <form onSubmit={submit} className="field-focus flex w-full max-w-md items-center gap-2 rounded-full border border-border bg-background/50 p-1.5 pl-5">
       <Mail className="h-4 w-4 shrink-0 text-muted-foreground" />
       <input
         type="email"
@@ -132,7 +132,12 @@ const Footer = () => (
       </p>
 
       <div className="flex flex-col items-center justify-between gap-3 border-t border-border/60 pt-6 text-xs text-muted-foreground sm:flex-row">
-        <p>© {new Date().getFullYear()} Sri Pothys Silks & Readymades. All rights reserved.</p>
+        <p>
+          © {new Date().getFullYear()} Sri Pothys Silks & Readymades. All rights reserved. ·{" "}
+          <a href="/credits.html" className="underline-offset-4 transition hover:text-foreground hover:underline">
+            Photo credits
+          </a>
+        </p>
         <p className="font-mono uppercase tracking-widest">Free shipping ₹999+ · 7-day returns · Pay on delivery</p>
       </div>
     </div>

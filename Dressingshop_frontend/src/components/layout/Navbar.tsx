@@ -31,7 +31,9 @@ const AccountMenu = () => {
   const ref = useRef<HTMLDivElement>(null);
   const location = useLocation();
 
-  useEffect(() => setOpen(false), [location.pathname]);
+  useEffect(() => {
+    setOpen(false);
+  }, [location.pathname]);
   useEffect(() => {
     if (!open) return;
     const close = (event: MouseEvent) => !ref.current?.contains(event.target as Node) && setOpen(false);

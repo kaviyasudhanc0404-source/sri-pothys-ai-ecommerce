@@ -346,6 +346,7 @@ const Admin = () => {
       return toast.error("Name, image, category, occasion and colour are required");
     }
     if (!(price > 0)) return toast.error("Price must be greater than zero");
+    if (!/^(https:\/\/|\/)\S+$/i.test(form.image.trim())) return toast.error("Image must be an https:// link or a /images/… path");
     setSaving(true);
     try {
       const body = {
@@ -590,7 +591,7 @@ const Admin = () => {
               {tab === "products" && (
                 <>
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <label className="flex h-12 flex-1 items-center gap-2 rounded-full border border-border bg-card px-4">
+                    <label className="field-focus flex h-12 flex-1 items-center gap-2 rounded-full border border-border bg-card px-4">
                       <Search className="h-4 w-4 text-muted-foreground" />
                       <input value={productQuery} onChange={(event) => setProductQuery(event.target.value)} placeholder={`Search ${products.length} products`} className="flex-1 bg-transparent text-sm outline-none" aria-label="Search products" />
                     </label>
@@ -680,7 +681,7 @@ const Admin = () => {
               {tab === "orders" && (
                 <>
                   <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-                    <label className="flex h-12 flex-1 items-center gap-2 rounded-full border border-border bg-card px-4">
+                    <label className="field-focus flex h-12 flex-1 items-center gap-2 rounded-full border border-border bg-card px-4">
                       <Search className="h-4 w-4 text-muted-foreground" />
                       <input value={orderQuery} onChange={(event) => setOrderQuery(event.target.value)} placeholder="Search by order ID, name or email" className="flex-1 bg-transparent text-sm outline-none" aria-label="Search orders" />
                     </label>
@@ -878,7 +879,8 @@ const Admin = () => {
                     </div>
                     <div>
                       <label htmlFor="p-image" className="label">Image URL</label>
-                      <input id="p-image" type="url" value={editor.form.image} onChange={(event) => setEditor((value) => value && { ...value, form: { ...value.form, image: event.target.value } })} placeholder="https://…" className="input" required />
+                      <input id="p-image" type="text" inputMode="url" value={editor.form.image} onChange={(event) => setEditor((value) => value && { ...value, form: { ...value.form, image: event.target.value } })} placeholder="https://… or /images/catalog/…" className="input" aria-describedby="p-image-hint" required />
+                      <p id="p-image-hint" className="mt-1 text-xs text-muted-foreground">A direct image link (https://…) or a photo hosted with the store (/images/…).</p>
                     </div>
                   </div>
                 </div>

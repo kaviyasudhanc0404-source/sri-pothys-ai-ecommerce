@@ -60,6 +60,10 @@ None are required: production builds call the Render API above. Set `VITE_API_UR
 | frontend | `npm run dev` / `build` / `preview` | Vite dev server, production build, preview the build. |
 | frontend | `npm run lint` / `npm test` | ESLint; Vitest unit tests (pricing, address validation, catalogue normalisation). TypeScript runs in `strict` mode. |
 
+### Product photos
+
+The 12 demo products use photos in `Dressingshop_frontend/public/images/catalog/` (served by Vercel, cached for a week). They come from Wikimedia Commons; licences and authors are listed at `/credits.html`, linked in the footer. On start-up the API swaps any of those products still pointing at the original stock links for these photos (`utils/catalogImages.js`); an image an admin has set is never changed. To use your own photo, open **Admin → Products → Edit** and paste an `https://` link or a `/images/...` path.
+
 ## How the pieces fit
 
 - `Dressingshop_frontend/src/services/api.ts`: every request goes through `apiRequest`, which adds the auth token, retries while Render's free tier wakes up (about 50s), and shows a "server waking up" banner.

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Toaster } from "@/components/ui/sonner";
 import { Spinner } from "@/components/ui/primitives";
 import { BareLayout, RequireAuth, ScrollToTop, SiteLayout } from "@/components/layout/AppShell";
@@ -50,24 +51,26 @@ const App = () => {
               <Toaster />
               <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
                 <ScrollToTop />
-                <Suspense fallback={<PageFallback />}>
-                  <Routes>
-                    <Route path="/" element={site(<Home />)} />
-                    <Route path="/products" element={site(<Products />)} />
-                    <Route path="/products/:id" element={site(<ProductDetail />)} />
-                    <Route path="/ai-stylist" element={site(<AIStylist />)} />
-                    <Route path="/cart" element={member(<Cart />)} />
-                    <Route path="/checkout" element={member(<Checkout />)} />
-                    <Route path="/order-success" element={member(<OrderSuccess />)} />
-                    <Route path="/orders" element={member(<OrderHistory />)} />
-                    <Route path="/wishlist" element={member(<Wishlist />)} />
-                    <Route path="/profile" element={member(<Profile />)} />
-                    <Route path="/admin" element={<BareLayout><RequireAuth admin><Admin /></RequireAuth></BareLayout>} />
-                    <Route path="/login" element={<BareLayout><Login /></BareLayout>} />
-                    <Route path="/signup" element={<BareLayout><Signup /></BareLayout>} />
-                    <Route path="*" element={site(<NotFound />)} />
-                  </Routes>
-                </Suspense>
+                <ErrorBoundary>
+                  <Suspense fallback={<PageFallback />}>
+                    <Routes>
+                      <Route path="/" element={site(<Home />)} />
+                      <Route path="/products" element={site(<Products />)} />
+                      <Route path="/products/:id" element={site(<ProductDetail />)} />
+                      <Route path="/ai-stylist" element={site(<AIStylist />)} />
+                      <Route path="/cart" element={member(<Cart />)} />
+                      <Route path="/checkout" element={member(<Checkout />)} />
+                      <Route path="/order-success" element={member(<OrderSuccess />)} />
+                      <Route path="/orders" element={member(<OrderHistory />)} />
+                      <Route path="/wishlist" element={member(<Wishlist />)} />
+                      <Route path="/profile" element={member(<Profile />)} />
+                      <Route path="/admin" element={<BareLayout><RequireAuth admin><Admin /></RequireAuth></BareLayout>} />
+                      <Route path="/login" element={<BareLayout><Login /></BareLayout>} />
+                      <Route path="/signup" element={<BareLayout><Signup /></BareLayout>} />
+                      <Route path="*" element={site(<NotFound />)} />
+                    </Routes>
+                  </Suspense>
+                </ErrorBoundary>
               </BrowserRouter>
             </WishlistProvider>
           </CartProvider>

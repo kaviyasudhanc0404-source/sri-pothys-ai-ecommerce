@@ -77,7 +77,9 @@ const Chatbot = () => {
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), [messages, loading]);
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
   useEffect(() => {
     if (open) setTimeout(() => inputRef.current?.focus(), 200);
   }, [open]);
@@ -213,7 +215,7 @@ const Chatbot = () => {
               }}
               className="border-t border-border p-3"
             >
-              <div className="flex items-end gap-2 rounded-3xl border border-border bg-background/60 p-1.5 pl-4 focus-within:border-ring">
+              <div className="flex items-end gap-2 field-focus rounded-3xl border border-border bg-background/60 p-1.5 pl-4">
                 <textarea
                   ref={inputRef}
                   rows={1}

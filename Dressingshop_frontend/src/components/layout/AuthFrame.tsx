@@ -5,26 +5,42 @@ import { ArrowLeft, Eye, EyeOff, Sparkles } from "lucide-react";
 import { Logo } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 
-const AUTH_IMAGE = "https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&w=1200&q=80";
+const AUTH_IMAGE = "/images/catalog/auth-lehenga.webp";
 
 /** Split-screen frame for sign-in and sign-up: editorial visual on the left, form on the right. */
 export const AuthFrame = ({ kicker, title, subtitle, children, footer }: { kicker: string; title: ReactNode; subtitle: string; children: ReactNode; footer: ReactNode }) => (
   <div className="grid min-h-svh lg:grid-cols-[1.05fr_1fr]">
-    <aside className="relative hidden overflow-hidden bg-foreground lg:block">
-      <img src={AUTH_IMAGE} alt="" className="absolute inset-0 h-full w-full object-cover opacity-70" />
-      <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 to-transparent" />
-      <div className="aurora-blob -left-20 top-1/3 h-80 w-80 bg-violet/40" />
-      <div className="aurora-blob bottom-10 right-0 h-72 w-72 bg-rose/40 [animation-delay:-7s]" />
-      <div className="absolute inset-x-10 bottom-10 text-white">
-        <p className="font-mono text-[10px] uppercase tracking-[0.3em] text-white/60">Sri Pothys · Since 2000</p>
-        <p className="mt-4 max-w-md font-display text-5xl leading-[1.02]">
-          Silks from Swamimalai, <span className="italic text-sheen">styled by AI.</span>
-        </p>
-        <div className="mt-6 flex items-center gap-3 text-sm text-white/80">
-          <span className="bg-sheen flex h-9 w-9 items-center justify-center rounded-full">
-            <Sparkles className="h-4 w-4 text-white" />
-          </span>
-          Save favourites, track orders and get AI outfit picks.
+    <aside className="relative hidden p-3 lg:sticky lg:top-0 lg:block lg:h-svh">
+      <div className="relative h-full overflow-hidden rounded-[2rem] bg-muted">
+        <img src={AUTH_IMAGE} alt="Ivory bridal lehenga from the wedding edit" className="absolute inset-0 h-full w-full object-cover object-[50%_35%]" />
+        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/25" />
+
+        <span className="absolute left-6 top-6 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/30 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.25em] text-white backdrop-blur-md">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-aqua" /> The wedding edit
+        </span>
+
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.3 }}
+          className="absolute right-6 top-1/3 w-52 rounded-2xl border border-white/20 bg-black/35 p-3 text-white backdrop-blur-xl"
+        >
+          <p className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.2em] text-white/70">
+            <Sparkles className="h-3 w-3 text-aqua" /> AI Stylist
+          </p>
+          <p className="mt-1.5 text-sm leading-snug">Ivory lehenga · mirror work · pastel dupatta</p>
+          <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-white/15">
+            <div className="h-full w-[92%] rounded-full bg-sheen" />
+          </div>
+          <p className="mt-1 text-right font-mono text-[10px] text-white/70">92% match</p>
+        </motion.div>
+
+        <div className="absolute inset-x-8 bottom-8 text-white">
+          <p className="font-mono text-[10px] uppercase tracking-[0.3em] text-white/70">Sri Pothys · Since 2000</p>
+          <p className="mt-3 max-w-md font-display text-5xl leading-[1.02]">
+            Silks from Swamimalai, <span className="italic text-sheen">styled by AI.</span>
+          </p>
+          <p className="mt-4 max-w-sm text-sm text-white/80">Save favourites, track every order and get outfit picks matched to your colours.</p>
         </div>
       </div>
     </aside>

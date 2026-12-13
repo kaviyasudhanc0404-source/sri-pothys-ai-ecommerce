@@ -6,20 +6,20 @@ import { cn } from "@/lib/utils";
 
 /** Lazy image with a shimmer until loaded and a placeholder if the URL is broken. */
 export const SmartImage = ({ src, alt, className, ...rest }: ImgHTMLAttributes<HTMLImageElement>) => {
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  // State is keyed by source, so a new src always gets a fresh attempt.
+  const [loadedSrc, setLoadedSrc] = useState<string>();
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const failed = !src || failedSrc === src;
+  const loaded = failed || loadedSrc === src;
 
   return (
     <img
-      src={failed || !src ? PLACEHOLDER_IMAGE : src}
+      src={failed ? PLACEHOLDER_IMAGE : src}
       alt={alt}
       loading="lazy"
       decoding="async"
-      onLoad={() => setLoaded(true)}
-      onError={() => {
-        setFailed(true);
-        setLoaded(true);
-      }}
+      onLoad={() => setLoadedSrc(src)}
+      onError={() => setFailedSrc(src)}
       className={cn("bg-muted transition-[opacity,transform] duration-700", loaded ? "opacity-100" : "opacity-0", className)}
       {...rest}
     />

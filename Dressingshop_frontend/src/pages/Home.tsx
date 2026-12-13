@@ -11,9 +11,8 @@ import { cn } from "@/lib/utils";
 import type { Product } from "@/types";
 
 const HERO_IMAGES = {
-  silk: "https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&w=900&q=80",
-  scan: "https://images.unsplash.com/photo-1617627143750-d86bc21e42bb?auto=format&fit=crop&w=700&q=80",
-  menswear: "https://images.unsplash.com/photo-1594938298603-c8148c4dae35?auto=format&fit=crop&w=700&q=80",
+  silk: "/images/catalog/hero-silk.webp",
+  scan: "/images/catalog/hero-scan.webp",
 };
 
 const FOUNDED = 2000;
@@ -70,7 +69,7 @@ const Hero = ({ productCount, avgRating }: { productCount?: number; avgRating?: 
         className="grid grid-cols-2 grid-rows-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-3 sm:h-[560px] lg:col-span-5 lg:h-[620px]"
       >
         <Link to="/products?category=Sarees" className="group relative row-span-2 overflow-hidden rounded-[2rem] max-sm:h-80">
-          <SmartImage src={HERO_IMAGES.silk} alt="Silk saree" className="h-full w-full object-cover group-hover:scale-105" />
+          <SmartImage src={HERO_IMAGES.silk} alt="Paithani silk saree with peacock pallu" className="h-full w-full object-cover group-hover:scale-105" />
           <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
           <div className="absolute inset-x-4 bottom-4 text-white">
             <p className="font-mono text-[10px] uppercase tracking-[0.25em] opacity-80">The silk edit</p>
@@ -79,12 +78,12 @@ const Hero = ({ productCount, avgRating }: { productCount?: number; avgRating?: 
         </Link>
 
         <Link to="/ai-stylist" className="group relative row-span-2 overflow-hidden rounded-[2rem] max-sm:h-80">
-          <SmartImage src={HERO_IMAGES.scan} alt="AI Stylist scanning an outfit" className="h-full w-full object-cover" />
+          <SmartImage src={HERO_IMAGES.scan} alt="AI Stylist scanning an ivory bridal lehenga" className="h-full w-full object-cover" />
           <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-transparent to-black/70" />
           <div className="pointer-events-none absolute inset-x-0 h-24 animate-scan bg-gradient-to-b from-transparent via-aqua/35 to-transparent">
             <div className="absolute bottom-1/2 h-px w-full bg-aqua shadow-[0_0_18px_2px_hsl(var(--aqua))]" />
           </div>
-          {["Maroon", "Zari border", "Wedding"].map((tag, index) => (
+          {["Ivory", "Mirror work", "Wedding"].map((tag, index) => (
             <span
               key={tag}
               className="absolute rounded-full border border-white/30 bg-black/40 px-2.5 py-1 font-mono text-[10px] text-white backdrop-blur-md animate-float"

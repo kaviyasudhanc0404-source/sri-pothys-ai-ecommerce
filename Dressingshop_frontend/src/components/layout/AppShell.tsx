@@ -43,7 +43,10 @@ const ServerStatusBanner = () => {
 
 export const ScrollToTop = () => {
   const { pathname } = useLocation();
-  useEffect(() => window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior }), [pathname]);
+  // Braces matter: scroll methods return a Promise in current browsers, and React would call it as a cleanup.
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  }, [pathname]);
   return null;
 };
 
