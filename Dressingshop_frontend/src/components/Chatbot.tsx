@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowUp, Sparkles, X } from "lucide-react";
-import { SmartImage } from "@/components/ui/primitives";
+import { ArrowUp, X } from "lucide-react";
+import { PaisleyMark, SmartImage } from "@/components/ui/primitives";
 import { STORE } from "@/components/layout/Footer";
 import { apiRequest } from "@/services/api";
 import { normalizeProduct, type ApiProduct } from "@/services/catalog";
@@ -123,11 +123,11 @@ const Chatbot = () => {
             animate={{ scale: 1 }}
             exit={{ scale: 0 }}
             onClick={() => setOpen(true)}
-            className={cn("fixed right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-foreground text-background shadow-[0_12px_40px_-10px_hsl(var(--glow)/0.8)] md:bottom-6 md:right-6", raised ? "bottom-[10.5rem]" : "bottom-28")}
+            className={cn("fixed right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-sheen text-white shadow-[0_12px_40px_-10px_hsl(var(--glow)/0.8)] ring-1 ring-white/25 animate-sheen md:bottom-6 md:right-6", raised ? "bottom-[10.5rem]" : "bottom-28")}
             aria-label="Chat with Pothys AI"
           >
             <span className="absolute inset-0 animate-pulse-ring rounded-full bg-rose/40" />
-            <Sparkles className="relative h-6 w-6" />
+            <PaisleyMark className="relative h-7 w-7" />
           </motion.button>
         )}
       </AnimatePresence>
@@ -144,7 +144,7 @@ const Chatbot = () => {
           >
             <header className="flex items-center gap-3 border-b border-border px-4 py-3">
               <span className="flex h-10 w-10 items-center justify-center rounded-full bg-sheen text-white animate-sheen">
-                <Sparkles className="h-5 w-5" />
+                <PaisleyMark className="h-5 w-5" />
               </span>
               <div className="flex-1">
                 <p className="font-display text-xl leading-none">Pothys AI</p>

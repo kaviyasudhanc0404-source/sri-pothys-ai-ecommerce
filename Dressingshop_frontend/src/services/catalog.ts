@@ -72,6 +72,9 @@ export const normalizeProduct = (product: ApiProduct): Product => {
   };
 };
 
+/** New arrivals the store is featuring: tagged "Trending" in the catalogue. */
+export const isTrending = (product: Pick<Product, "badge">) => product.badge === "Trending";
+
 export const isInStock = (product: Pick<Product, "stock">) => product.stock === undefined || product.stock > 0;
 
 export const fetchProducts = async (): Promise<Product[]> => {

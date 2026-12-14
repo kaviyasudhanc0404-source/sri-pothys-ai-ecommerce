@@ -60,9 +60,14 @@ None are required: production builds call the Render API above. Set `VITE_API_UR
 | frontend | `npm run dev` / `build` / `preview` | Vite dev server, production build, preview the build. |
 | frontend | `npm run lint` / `npm test` | ESLint; Vitest unit tests (pricing, address validation, catalogue normalisation). TypeScript runs in `strict` mode. |
 
-### Product photos
+### Catalogue and product photos
 
-The 12 demo products use photos in `Dressingshop_frontend/public/images/catalog/` (served by Vercel, cached for a week). They come from Wikimedia Commons; licences and authors are listed at `/credits.html`, linked in the footer. On start-up the API swaps any of those products still pointing at the original stock links for these photos (`utils/catalogImages.js`); an image an admin has set is never changed. To use your own photo, open **Admin → Products → Edit** and paste an `https://` link or a `/images/...` path.
+The store's own catalogue lives in `Dressingshop_backend/data/catalog.js`: the launch collection plus later drops (for example `2026-12-trending`: Paithani sarees, casual kurtis, bridal lehengas and menswear). `npm run seed` loads all of it into an empty database. On every start-up the API (`utils/catalogSync.js`):
+
+- adds each drop to the live store **once** (recorded in the `catalogdrops` collection), skipping names that already exist, so a product you delete later stays deleted;
+- points catalogue products, saved bags and past orders at the current photos, but never replaces an image an admin pasted as an `https://` link.
+
+Photos are model shots in `Dressingshop_frontend/public/images/looks/`, served by Vercel and cached for a week. They come from Wikimedia Commons (several were recoloured to match the product's colour); licences and authors are at `/credits.html`, linked in the footer. To add a new product or drop, add it to `data/catalog.js` with its photo in `public/images/looks/` (3:4, about 900×1200 WebP). To use your own photo for one product, open **Admin → Products → Edit** and paste an `https://` link or a `/images/...` path.
 
 ## How the pieces fit
 

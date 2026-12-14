@@ -5,18 +5,18 @@ import { ArrowLeft, Eye, EyeOff, Sparkles } from "lucide-react";
 import { Logo } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 
-const AUTH_IMAGE = "/images/catalog/auth-lehenga.webp";
+const AUTH_IMAGE = "/images/looks/auth-bridal.webp";
 
 /** Split-screen frame for sign-in and sign-up: editorial visual on the left, form on the right. */
 export const AuthFrame = ({ kicker, title, subtitle, children, footer }: { kicker: string; title: ReactNode; subtitle: string; children: ReactNode; footer: ReactNode }) => (
   <div className="grid min-h-svh lg:grid-cols-[1.05fr_1fr]">
     <aside className="relative hidden p-3 lg:sticky lg:top-0 lg:block lg:h-svh">
       <div className="relative h-full overflow-hidden rounded-[2rem] bg-muted">
-        <img src={AUTH_IMAGE} alt="Ivory bridal lehenga from the wedding edit" className="absolute inset-0 h-full w-full object-cover object-[50%_35%]" />
+        <img src={AUTH_IMAGE} alt="Bride in a rani-pink lehenga with gold zari and kundan jewellery" className="absolute inset-0 h-full w-full object-cover object-[38%_30%]" />
         <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/25" />
 
         <span className="absolute left-6 top-6 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/30 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.25em] text-white backdrop-blur-md">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-aqua" /> The wedding edit
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-aqua" /> The bridal edit
         </span>
 
         <motion.div
@@ -28,7 +28,7 @@ export const AuthFrame = ({ kicker, title, subtitle, children, footer }: { kicke
           <p className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.2em] text-white/70">
             <Sparkles className="h-3 w-3 text-aqua" /> AI Stylist
           </p>
-          <p className="mt-1.5 text-sm leading-snug">Ivory lehenga · mirror work · pastel dupatta</p>
+          <p className="mt-1.5 text-sm leading-snug">Rani-pink lehenga · gold zari · kundan set</p>
           <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-white/15">
             <div className="h-full w-[92%] rounded-full bg-sheen" />
           </div>

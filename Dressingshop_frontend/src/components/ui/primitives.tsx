@@ -26,6 +26,14 @@ export const SmartImage = ({ src, alt, className, ...rest }: ImgHTMLAttributes<H
   );
 };
 
+/** Pothys AI mark: a silk-border paisley (mangai) holding an AI spark. Inherits size and colour like a lucide icon. */
+export const PaisleyMark = ({ className }: { className?: string }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <path d="M15.6 7.2c-1-.1-1.6-1-1.2-1.9.6-1.3 2.7-1.4 3.6.1 1.9 3 .6 9-3 12.4-3.1 2.9-8.3 3-9.9-.5-1.5-3.3.9-7.2 4.9-8 1.9-.4 3.4-1 4-2.6" />
+    <path d="M10.8 12.2l.75 1.75 1.75.75-1.75.75-.75 1.75-.75-1.75-1.75-.75 1.75-.75z" fill="currentColor" strokeWidth={0.8} />
+  </svg>
+);
+
 /** Two-letter monogram inside an iridescent ring. */
 export const BrandMark = ({ className }: { className?: string }) => (
   <span className={cn("ring-sheen relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-card", className)}>

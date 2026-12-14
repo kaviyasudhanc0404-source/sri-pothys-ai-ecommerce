@@ -7,12 +7,13 @@ import QuickViewModal from "@/components/QuickViewModal";
 import { STORE } from "@/components/layout/Footer";
 import { Marquee, SectionHeader, SmartImage } from "@/components/ui/primitives";
 import { useProducts } from "@/hooks/useCatalog";
+import { isTrending } from "@/services/catalog";
 import { cn } from "@/lib/utils";
 import type { Product } from "@/types";
 
 const HERO_IMAGES = {
-  silk: "/images/catalog/hero-silk.webp",
-  scan: "/images/catalog/hero-scan.webp",
+  silk: "/images/looks/paithani-peacock-blue.webp",
+  scan: "/images/looks/lehenga-ivory-mirror.webp",
 };
 
 const FOUNDED = 2000;
@@ -125,7 +126,40 @@ const Hero = ({ productCount, avgRating }: { productCount?: number; avgRating?: 
   </section>
 );
 
-const MoodRail = ({ products, loading, onQuickView }: { products: Product[]; loading: boolean; onQuickView: (product: Product) => void }) => {
+type RailProps = { products: Product[]; loading: boolean; onQuickView: (product: Product) => void };
+
+const RAIL_ITEM = "w-[68vw] shrink-0 snap-start sm:w-[calc((100%-1rem)/3)] lg:w-[calc((100%-1.5rem)/4)]";
+
+/** Horizontally scrolling row of product cards, shared by the Trending and Mood sections. */
+const ProductRail = ({ products, loading, onQuickView }: RailProps) => (
+  <div className="-mx-4 flex snap-x snap-mandatory gap-2 overflow-x-auto px-4 pb-2 scrollbar-hide sm:mx-0 sm:px-0">
+    {loading
+      ? Array.from({ length: 5 }, (_, index) => (
+          <div key={index} className={RAIL_ITEM}>
+            <ProductCardSkeleton />
+          </div>
+        ))
+      : products.map((product) => (
+          <div key={product.id} className={RAIL_ITEM}>
+            <ProductCard product={product} onQuickView={onQuickView} />
+          </div>
+        ))}
+  </div>
+);
+
+const TrendingRail = ({ products, loading, onQuickView }: RailProps) => {
+  const trending = useMemo(() => products.filter(isTrending), [products]);
+  if (!loading && !trending.length) return null;
+
+  return (
+    <section className="container pt-16 sm:pt-24">
+      <SectionHeader kicker="01 — Trending now" title={<>Fresh off the <span className="italic text-sheen">loom</span></>} action={{ label: "See all new arrivals", to: "/products?sort=new" }} />
+      <ProductRail products={trending} loading={loading} onQuickView={onQuickView} />
+    </section>
+  );
+};
+
+const MoodRail = ({ products, loading, onQuickView }: RailProps) => {
   const moods = useMemo(() => {
     const counts = new Map<string, number>();
     products.forEach((product) => counts.set(product.occasion, (counts.get(product.occasion) ?? 0) + 1));
@@ -137,7 +171,7 @@ const MoodRail = ({ products, loading, onQuickView }: { products: Product[]; loa
 
   return (
     <section className="container py-16 sm:py-24">
-      <SectionHeader kicker="01 — Shop the mood" title={<>Dressed for the <span className="italic text-sheen">moment</span></>} action={activeMood ? { label: `All ${activeMood.toLowerCase()} looks`, to: `/products?occasion=${encodeURIComponent(activeMood)}` } : undefined} />
+      <SectionHeader kicker="02 — Shop the mood" title={<>Dressed for the <span className="italic text-sheen">moment</span></>} action={activeMood ? { label: `All ${activeMood.toLowerCase()} looks`, to: `/products?occasion=${encodeURIComponent(activeMood)}` } : undefined} />
       <div className="-mx-4 mb-8 flex gap-2 overflow-x-auto px-4 scrollbar-hide sm:mx-0 sm:px-0" role="tablist">
         {(loading ? ["", "", "", ""] : moods).map((occasion, index) => (
           <button
@@ -151,19 +185,7 @@ const MoodRail = ({ products, loading, onQuickView }: { products: Product[]; loa
           </button>
         ))}
       </div>
-      <div className="-mx-4 flex snap-x snap-mandatory gap-2 overflow-x-auto px-4 pb-2 scrollbar-hide sm:mx-0 sm:px-0">
-        {loading
-          ? Array.from({ length: 5 }, (_, index) => (
-              <div key={index} className="w-[68vw] shrink-0 sm:w-[calc((100%-1rem)/3)] lg:w-[calc((100%-1.5rem)/4)]">
-                <ProductCardSkeleton />
-              </div>
-            ))
-          : items.map((product) => (
-              <div key={product.id} className="w-[68vw] shrink-0 snap-start sm:w-[calc((100%-1rem)/3)] lg:w-[calc((100%-1.5rem)/4)]">
-                <ProductCard product={product} onQuickView={onQuickView} />
-              </div>
-            ))}
-      </div>
+      <ProductRail products={items} loading={loading} onQuickView={onQuickView} />
     </section>
   );
 };
@@ -195,7 +217,7 @@ const CategoryBento = ({ products }: { products: Product[] }) => {
 
   return (
     <section className="container py-16 sm:py-24">
-      <SectionHeader kicker="02 — Collections" title={<>Every wardrobe, <span className="italic">one atelier</span></>} />
+      <SectionHeader kicker="03 — Collections" title={<>Every wardrobe, <span className="italic">one atelier</span></>} />
       <div className="grid auto-rows-[180px] grid-cols-2 gap-3 sm:auto-rows-[220px] md:grid-cols-4">
         {categories.map((category, index) => (
           <motion.div key={category.name} {...fadeUp} transition={{ duration: 0.6, delay: index * 0.06 }} className={bentoSpan(index, categories.length)}>
@@ -229,7 +251,7 @@ const StylistFeature = () => (
       <div className="aurora-blob -bottom-24 left-10 h-80 w-80 bg-violet/40 [animation-delay:-7s]" />
       <div className="relative grid items-center gap-12 lg:grid-cols-2">
         <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-white/60">03 — AI Stylist</p>
+          <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-white/60">04 — AI Stylist</p>
           <h2 className="mt-4 text-balance text-5xl leading-[0.95] sm:text-6xl">
             Show us your look. <span className="italic text-sheen">We'll style the rest.</span>
           </h2>
@@ -266,7 +288,7 @@ const Heritage = () => (
   <section className="container py-16 sm:py-24">
     <div className="grid gap-10 lg:grid-cols-[1.1fr_1fr] lg:gap-16">
       <motion.div {...fadeUp}>
-        <p className="kicker mb-4">05 — Our story</p>
+        <p className="kicker mb-4">06 — Our story</p>
         <h2 className="text-balance text-5xl leading-[0.95] sm:text-6xl">
           A family store from the <span className="italic">temple town</span> of Swamimalai.
         </h2>
@@ -316,7 +338,7 @@ const Home = () => {
       <Hero productCount={products.length || undefined} avgRating={avgRating} />
 
       <div className="border-y border-border/60 bg-card/40 py-4 font-display text-2xl italic text-muted-foreground sm:text-3xl">
-        <Marquee items={["Kanchipuram silk", "Banarasi weaves", "Bridal lehengas", "Festive kurtas", "Kidswear", "Pay on delivery", "AI-styled looks"]} />
+        <Marquee items={["Kanchipuram silk", "Paithani weaves", "Bridal lehengas", "Everyday kurtis", "Festive kurtas", "Kidswear", "Pay on delivery", "AI-styled looks"]} />
       </div>
 
       {isError ? (
@@ -328,6 +350,7 @@ const Home = () => {
         </div>
       ) : (
         <>
+          <TrendingRail products={products} loading={isLoading} onQuickView={setQuickView} />
           <MoodRail products={products} loading={isLoading} onQuickView={setQuickView} />
           <CategoryBento products={products} />
         </>
@@ -337,7 +360,7 @@ const Home = () => {
 
       {!isError && (
         <section className="container py-16 sm:py-24">
-          <SectionHeader kicker="04 — Most loved" title={<>Customer <span className="italic">favourites</span></>} action={{ label: "Shop everything", to: "/products" }} />
+          <SectionHeader kicker="05 — Most loved" title={<>Customer <span className="italic">favourites</span></>} action={{ label: "Shop everything", to: "/products" }} />
           <ProductGrid products={mostLoved} loading={isLoading} onQuickView={setQuickView} />
         </section>
       )}

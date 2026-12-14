@@ -879,7 +879,7 @@ const Admin = () => {
                     </div>
                     <div>
                       <label htmlFor="p-image" className="label">Image URL</label>
-                      <input id="p-image" type="text" inputMode="url" value={editor.form.image} onChange={(event) => setEditor((value) => value && { ...value, form: { ...value.form, image: event.target.value } })} placeholder="https://… or /images/catalog/…" className="input" aria-describedby="p-image-hint" required />
+                      <input id="p-image" type="text" inputMode="url" value={editor.form.image} onChange={(event) => setEditor((value) => value && { ...value, form: { ...value.form, image: event.target.value } })} placeholder="https://… or /images/looks/…" className="input" aria-describedby="p-image-hint" required />
                       <p id="p-image-hint" className="mt-1 text-xs text-muted-foreground">A direct image link (https://…) or a photo hosted with the store (/images/…).</p>
                     </div>
                   </div>

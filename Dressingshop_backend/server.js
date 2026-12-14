@@ -7,7 +7,7 @@ import { getAllowedOrigins, isOriginAllowed, validateEnv } from "./config/env.js
 import { errorHandler } from "./middleware/auth.js";
 import { rateLimit, requireDatabase, securityHeaders } from "./middleware/security.js";
 import { isGroqConfigured } from "./utils/groq.js";
-import { refreshSeedImages } from "./utils/catalogImages.js";
+import { syncCatalog } from "./utils/catalogSync.js";
 
 import authRoutes from "./routes/authRoutes.js";
 import productRoutes from "./routes/productRoutes.js";
@@ -75,7 +75,7 @@ const server = app.listen(PORT, () => {
 });
 
 connectDB({ retry: true })
-  .then(refreshSeedImages)
+  .then(syncCatalog)
   .catch((error) => console.error("MongoDB connection aborted:", error));
 
 mongoose.connection.on("disconnected", () => console.warn("MongoDB disconnected; the driver will reconnect."));

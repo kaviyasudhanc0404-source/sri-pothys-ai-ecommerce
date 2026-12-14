@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { colorSwatch, discountPercent, formatPrice, shippingFor, FREE_SHIPPING_THRESHOLD, SHIPPING_FEE } from "@/lib/utils";
 import { validateAddress, EMPTY_ADDRESS } from "@/lib/address";
-import { audienceOf, isInStock, normalizeProduct, PLACEHOLDER_IMAGE } from "@/services/catalog";
+import { audienceOf, isInStock, isTrending, normalizeProduct, PLACEHOLDER_IMAGE } from "@/services/catalog";
 
 describe("pricing helpers", () => {
   it("formats rupees without decimals", () => {
@@ -52,6 +52,8 @@ describe("catalog normalisation", () => {
     expect(audienceOf("Men's Wear", "Cotton Kurta Set")).toBe("men");
     expect(audienceOf("Kids", "Girl's Lehenga")).toBe("kids");
     expect(audienceOf("Accessories", "Clutch")).toBe("any");
+    expect(audienceOf("Kurtis", "Embroidered Cotton Kurti - Coral Red")).toBe("women");
+    expect(audienceOf("Men", "Linen Kurta - Sky Blue")).toBe("men");
   });
 
   it("normalises API products with safe defaults", () => {
@@ -78,5 +80,13 @@ describe("catalog normalisation", () => {
     expect(isInStock({ stock: undefined })).toBe(true);
     expect(isInStock({ stock: 0 })).toBe(false);
     expect(isInStock({ stock: 3 })).toBe(true);
+  });
+});
+
+describe("trending products", () => {
+  it("are the ones tagged Trending", () => {
+    expect(isTrending({ badge: "Trending" })).toBe(true);
+    expect(isTrending({ badge: "Bestseller" })).toBe(false);
+    expect(isTrending({})).toBe(false);
   });
 });
