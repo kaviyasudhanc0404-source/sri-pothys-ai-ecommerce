@@ -1,82 +1,201 @@
-# Sri Pothys Silks & Readymades
+<div align="center">
 
-Online store for Sri Pothys Silks & Readymades (Swamimalai, since 2000), with an AI Stylist that reads an outfit photo and recommends pieces from the live catalogue, and an AI shopping assistant.
+<img src="docs/screenshots/banner.webp" alt="Sri Pothys: heritage silk, re-imagined by AI" width="100%">
 
-| Part | Folder | Hosting |
-|---|---|---|
-| Web app (React 18 + Vite + TypeScript + Tailwind) | `Dressingshop_frontend/` | Vercel: https://sri-pothys-silks-readymades.vercel.app |
-| API (Node 18+, Express 4, MongoDB/Mongoose) | `Dressingshop_backend/` | Render: https://sri-pothys-ai-ecommerce.onrender.com |
+### A full-stack storefront for a 26-year-old silk house, with an AI stylist that reads your outfit.
 
-## Features
+[**Visit the live store**](https://sri-pothys-silks-readymades.vercel.app) &nbsp;·&nbsp; [The AI Stylist](#the-ai-stylist) &nbsp;·&nbsp; [Architecture](#architecture) &nbsp;·&nbsp; [Engineering notes](#engineering-notes) &nbsp;·&nbsp; [Run it locally](#run-it-locally)
 
-- **Shop**: catalogue with search, audience (women/men/kids), occasion, colour, price and stock filters that live in the URL (shareable links), quick view, and a ⌘K / `/` search palette.
-- **Product pages**: size and quantity, add to bag, buy now, wishlist, share, customer reviews (one per customer), "complete the look".
-- **Bag and checkout**: free-shipping meter (free from ₹999, otherwise ₹99), saved addresses, and pay on delivery (cash, UPI or card). The server always recalculates prices and reserves stock, so totals can't be tampered with.
-- **Accounts**: sign up and sign in, profile, address book, notification preferences, order history with a status timeline, and cancellation before an order ships.
-- **AI Stylist** (`/ai-stylist`): upload a photo or use the camera. The photo is resized in the browser and sent once to the API, which asks a Groq vision model to identify the garments, colours and occasion and pick products. Photos are not stored. If the AI is unavailable, it falls back to colour matching.
-- **AI assistant**: a floating chat that answers store questions (shipping, returns, payment, address) and recommends real catalogue items as tappable cards.
-- **Admin** (`/admin`): overview with 12-month revenue, low-stock alerts, product editor with image preview, order status management (cancelling returns stock), customer roles and access, analytics.
-- **Design**: dark "midnight silk" and light "ivory silk" themes, responsive from 360px phones (bottom dock) to wide laptops.
+<sub>The API runs on Render's free tier, so the first request after a quiet spell can take about 50 seconds while it wakes. The site shows a banner and retries on its own.</sub>
 
-## Run locally
+</div>
 
-```bash
-# API
-cd Dressingshop_backend
-cp .env.example .env        # then fill in the values (see below)
-npm install
-npm run dev                 # http://localhost:5000/api/health
+<br>
 
-# Web app (second terminal)
-cd Dressingshop_frontend
-npm install
-npm run dev                 # http://localhost:8080 (talks to http://localhost:5000/api)
+| **26** | **38** | **2** | **6** | **0** |
+|:---:|:---:|:---:|:---:|:---:|
+| styles in the catalogue | REST endpoints | AI models: vision + language | backend runtime dependencies | customer photos stored |
+
+## The story
+
+Sri Pothys Silks & Readymades has sold sarees, lehengas and family wear from North Street, Swamimalai since 2000. This project takes the store online without losing the counter experience: the help you get from someone who knows the shelf.
+
+Two AI features carry that idea. The **AI Stylist** looks at a photo of an outfit and picks pieces from the live catalogue, giving a reason for each. **Pothys AI**, the shopping assistant, answers questions about sizes, shipping and returns, and recommends real products as tappable cards. Around them is a complete store: catalogue, bag, checkout, accounts, order tracking and an admin console. The whole thing runs on free hosting tiers.
+
+## The AI Stylist
+
+<img src="docs/screenshots/ai-stylist.webp" alt="AI Stylist: an uploaded bridal photo, the model's reading of it, and the products it picked" width="100%">
+
+This is a real run. The model read a bridal photo as *bridal glam* (ivory, blush pink and gold), suggested champagne and rose-gold tones, and ranked the catalogue's lehengas first.
+
+- **In the browser:** the photo is downscaled to 1024 px and a colour palette is sampled locally before anything is uploaded.
+- **On the server:** a Groq vision model gets the photo plus a compact catalogue (up to 80 items). It must answer in JSON, and its picks are checked against real product IDs.
+- **Ranking:** a deterministic score (audience, occasion, colour harmony, budget) ranks the whole catalogue, and the model's picks are boosted on top. Shoppers always get up to 12 picks, even when the model returns fewer.
+- **Guardrails:** the prompt forbids comments on body, age or identity. Photos are never stored. With no key, or with the model down, it falls back to colour matching.
+
+## Pothys AI, the shopping assistant
+
+<img src="docs/screenshots/assistant.webp" alt="Pothys AI recommending silk sarees in the chat panel on laptop and phone" width="100%">
+
+The assistant gets the store's policies and a live catalogue summary in its context. Any product it names is matched back to the catalogue (tolerant of dashes and spacing) and shown as a card. Without an AI key it still answers shipping, returns, payment and store questions offline.
+
+## The storefront
+
+<img src="docs/screenshots/shop.webp" alt="Trending now rail and a product page" width="100%">
+
+| Shoppers | Store owner |
+|---|---|
+| Search palette (`⌘K` or `/`) and filters for audience, occasion, colour, price and stock, all kept in the URL so links can be shared | Overview: 12-month revenue, orders, low-stock alerts |
+| Product pages with sizes, reviews (one per customer), wishlist, share, *complete the look* and buy-now | Product editor with live image preview |
+| Bag with a free-shipping meter, saved addresses, pay on delivery (cash, UPI or card) | Order status pipeline; cancelling restocks automatically |
+| Order history with a status timeline and self-service cancellation | Customer roles and access, analytics |
+
+<img src="docs/screenshots/themes.webp" alt="Home page split diagonally between the dark and light themes" width="100%">
+
+<img src="docs/screenshots/mobile.webp" alt="Four phone screens: home, trending, product and shop" width="100%">
+
+<img src="docs/screenshots/admin.webp" alt="Admin overview and analytics, shown with demo data" width="100%">
+
+<img src="docs/screenshots/sign-in.webp" alt="Sign-in page with a bridal portrait" width="100%">
+
+## Architecture
+
+```mermaid
+flowchart LR
+    shopper(["Shopper / Admin"]) --> web["<b>Vercel</b><br/>React 18 SPA<br/>Vite · TypeScript · Tailwind"]
+    web -- "REST /api · JWT" --> api["<b>Render</b><br/>Express 4 API<br/>auth · catalogue · orders · AI"]
+    api -- "Mongoose" --> db[("<b>MongoDB Atlas</b><br/>products · users · orders")]
+    api -- "fetch · JSON mode" --> groq["<b>Groq</b><br/>vision + language models"]
+    web -. "/images/looks · WebP" .-> shopper
 ```
 
-## Environment variables
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as Express API
+    participant D as MongoDB
+    participant G as Groq vision model
+    B->>B: Downscale photo to 1024 px, sample palette
+    B->>A: POST /api/ai/stylist {image, palette, preferences}
+    A->>D: Load in-stock catalogue
+    A->>G: Photo + compact catalogue, JSON reply required
+    G-->>A: Style, colours, occasion, picks with reasons
+    A->>A: Keep only real product IDs, rank and merge
+    A-->>B: Reading + up to 12 picks
+    Note over A,G: No key or model outage → colour-matching fallback
+```
 
-### Render (backend)
+| Layer | Built with |
+|---|---|
+| Web app | React 18, TypeScript (strict), Vite 7, Tailwind CSS with HSL design tokens, Framer Motion, TanStack Query, React Router 6 |
+| API | Node 20, Express 4, Mongoose 7, JWT, bcrypt. That's 6 runtime dependencies in all; Groq is called with plain `fetch`, no SDK |
+| AI | Groq vision and language models, discovered at runtime with retries and timeouts |
+| Data | MongoDB Atlas |
+| Hosting | Vercel (web), Render (API) |
+| Quality | ESLint, Vitest, TypeScript `strict` with `noUnused*` |
 
-| Variable | Required | Notes |
+## Engineering notes
+
+The decisions behind the screenshots:
+
+1. **The server owns the money.** Prices, names and images are read from the database at checkout, never trusted from the browser. Stock is reserved atomically per item and rolled back if any line falls short. Cancelling an order restocks it.
+2. **Built to survive free tiers.** The API opens its port before MongoDB connects, so Render's health check passes. While the database is unreachable it returns `503` with proper CORS headers, so the browser doesn't misreport it as a CORS failure. The web app retries during cold starts and shows a "waking up" banner.
+3. **AI that degrades, never breaks.** Models are discovered at runtime, so a retired model doesn't take the feature down. Both AI features have offline fallbacks, and the Groq key never reaches the browser.
+4. **The catalogue lives in code.** `data/catalog.js` defines the collection and dated *drops*. On start-up the API adds each drop once (tracked in the `catalogdrops` collection) and updates product photos. It never re-adds a product an admin deleted and never replaces an image an admin pasted.
+5. **Defence in depth.** Rate limits (sign-in: 40 per 15 minutes; AI: 20 per minute), security headers, a strict Content Security Policy on Vercel, whitelisted product fields, escaped search input and bcrypt-hashed passwords.
+6. **A UI that recovers.** Routes are lazy-loaded. An error boundary turns crashes into a recovery screen, and after a new deploy it reloads once when the browser asks for old JavaScript chunks.
+7. **Fast by default.** Model photos are 3:4 WebP (most under 200 KB) cached for a week, hashed assets are cached as immutable, catalogue data is cached with TanStack Query, and the theme is applied before first paint.
+
+## Run it locally
+
+Requires Node 20+ and a MongoDB connection string (a free Atlas cluster is enough). A Groq key is optional.
+
+```bash
+# 1 · API
+cd Dressingshop_backend
+cp .env.example .env          # fill in MONGODB_URI and JWT_SECRET (GROQ_API_KEY optional)
+npm install
+npm run seed                  # loads the catalogue into an empty database
+npm run create-admin          # creates the admin from the ADMIN_* variables
+npm run dev                   # http://localhost:5000/api/health
+
+# 2 · Web app (second terminal)
+cd Dressingshop_frontend
+npm install
+npm run dev                   # http://localhost:8080
+```
+
+| Variable (API) | Required | Purpose |
+|---|:---:|---|
+| `MONGODB_URI` | ✓ | Atlas connection string. On Render, allow `0.0.0.0/0` in Atlas Network Access. |
+| `JWT_SECRET` | ✓ | Long random string that signs sessions. |
+| `GROQ_API_KEY` | | Turns on the AI features (`API_KEY` also works). Without it, both features use their fallbacks. |
+| `GROQ_MODEL`, `GROQ_VISION_MODEL` | | Optional model overrides, tried before the defaults found at runtime. |
+| `CORS_ORIGIN` | | Extra allowed origins. The production site, Vercel previews and localhost are always allowed. |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, … | | Used only by `npm run create-admin`. |
+
+The web app needs no variables. Set `VITE_API_URL` only to point it at a different API.
+
+| Command | Where | Does |
 |---|---|---|
-| `MONGODB_URI` | yes | Atlas connection string. In Atlas → Network Access, allow `0.0.0.0/0` (Render has no fixed IP). |
-| `JWT_SECRET` | yes | Long random string. Changing it signs everyone out. |
-| `GROQ_API_KEY` | for AI | From https://console.groq.com/keys. `API_KEY` is also accepted. Without a key, the chat answers basic questions offline and the Stylist uses colour matching. |
-| `GROQ_MODEL`, `GROQ_VISION_MODEL` | no | Comma-separated model overrides. By default the server finds available models itself (text: `openai/gpt-oss-120b`, vision: `qwen/qwen3.8-27b`). |
-| `CORS_ORIGIN` | no | Extra allowed origins, comma-separated. The production Vercel URL, its preview URLs and localhost are always allowed. |
-| `NODE_ENV` | no | `production` on Render. |
+| `npm run dev` · `npm start` | API | Start with reload · start for production |
+| `npm run seed` | API | Load the catalogue into an **empty** database (`-- --reset` wipes products first; never run that on live data) |
+| `npm run create-admin` | API | Create the admin, or update that account in place if it already exists |
+| `npm run dev` · `build` · `preview` | Web | Develop · production build · preview the build |
+| `npm run lint` · `npm test` | Web | ESLint · Vitest unit tests |
 
-### Vercel (frontend)
+**Deploying:** create a Vercel project with root `Dressingshop_frontend` (Vite preset; `vercel.json` adds the SPA rewrite, CSP and caching). Create a Render web service with root `Dressingshop_backend`, build command `npm install` and start command `npm start`. Check `GET /api/health`: it should return `{"status":"OK","database":"connected","ai":"configured"}`.
 
-None are required: production builds call the Render API above. Set `VITE_API_URL` only to point the site at a different backend (with or without `/api`).
+<details>
+<summary><b>API reference</b>: 38 endpoints</summary>
 
-## Scripts
+<br>
 
-| Where | Command | What it does |
-|---|---|---|
-| backend | `npm start` / `npm run dev` | Start the API (dev mode reloads on change). |
-| backend | `npm run seed` | Loads 12 demo products **only into an empty catalogue**. `npm run seed -- --reset` deletes every product first. Never use `--reset` on the live database. |
-| backend | `npm run create-admin` | Creates the admin from the `ADMIN_*` variables, or promotes and updates that account if it already exists (keeps its orders). |
-| frontend | `npm run dev` / `build` / `preview` | Vite dev server, production build, preview the build. |
-| frontend | `npm run lint` / `npm test` | ESLint; Vitest unit tests (pricing, address validation, catalogue normalisation). TypeScript runs in `strict` mode. |
+| Area | Endpoints |
+|---|---|
+| Health | `GET /api/health` |
+| Auth | `POST /auth/register` · `POST /auth/login` · `GET` `PUT /auth/profile` |
+| Products | `GET /products` · `GET /products/:id` · `POST /products/:id/reviews` · admin: `POST /products` · `PUT` `DELETE /products/:id` |
+| Orders | `POST /orders` · `GET /orders/user/orders` · `GET /orders/:id` · `PUT /orders/:id/cancel` · admin: `GET /orders` · `PUT /orders/:id/status` |
+| Bag | `GET` `POST` `DELETE /users/cart` · `PUT` `DELETE /users/cart/:itemId` |
+| Wishlist | `GET` `POST /users/wishlist` · `DELETE /users/wishlist/:productId` |
+| Addresses | `GET` `POST /users/addresses` · `PUT` `DELETE /users/addresses/:addressId` |
+| Preferences | `PUT /users/preferences` |
+| AI | `POST /ai/stylist` · `POST /chatbot/message` |
+| Admin | `GET /admin/dashboard` · `GET /admin/analytics` · `GET /admin/users` · `PUT` `DELETE /admin/users/:id` |
+| Newsletter | `POST /newsletter` |
 
-### Catalogue and product photos
+All paths except health are under `/api`. Admin routes need an admin JWT; bag, wishlist, addresses and orders need a signed-in user.
+</details>
 
-The store's own catalogue lives in `Dressingshop_backend/data/catalog.js`: the launch collection plus later drops (for example `2026-12-trending`: Paithani sarees, casual kurtis, bridal lehengas and menswear). `npm run seed` loads all of it into an empty database. On every start-up the API (`utils/catalogSync.js`):
+<details>
+<summary><b>Project layout</b></summary>
 
-- adds each drop to the live store **once** (recorded in the `catalogdrops` collection), skipping names that already exist, so a product you delete later stays deleted;
-- points catalogue products, saved bags and past orders at the current photos, but never replaces an image an admin pasted as an `https://` link.
+<br>
 
-Photos are model shots in `Dressingshop_frontend/public/images/looks/`, served by Vercel and cached for a week. They come from Wikimedia Commons (several were recoloured to match the product's colour); licences and authors are at `/credits.html`, linked in the footer. To add a new product or drop, add it to `data/catalog.js` with its photo in `public/images/looks/` (3:4, about 900×1200 WebP). To use your own photo for one product, open **Admin → Products → Edit** and paste an `https://` link or a `/images/...` path.
+```text
+Dressingshop_frontend/            React app (Vercel)
+├─ src/pages/                     14 routes: home, shop, product, AI stylist, bag, checkout, orders, admin, …
+├─ src/components/                Chatbot, product cards, layout, UI primitives
+├─ src/services/                  API client (cold-start retries), catalogue normalisation
+├─ src/lib/                       pricing, address validation, in-browser image tools
+└─ public/images/looks/           24 model photos + sign-in portrait (WebP); credits.html
 
-## How the pieces fit
+Dressingshop_backend/             Express API (Render)
+├─ routes/ · controllers/         auth, products, orders, users, admin, AI stylist, chatbot
+├─ data/catalog.js                the catalogue and its dated drops
+├─ utils/                         Groq client, catalogue sync, ranking helpers
+└─ models/                        Product, User, Order, CatalogDrop
 
-- `Dressingshop_frontend/src/services/api.ts`: every request goes through `apiRequest`, which adds the auth token, retries while Render's free tier wakes up (about 50s), and shows a "server waking up" banner.
-- Catalogue data is cached with TanStack Query (`src/hooks/useCatalog.ts`). Bag and wishlist are stored on the server (`src/context/`).
-- `Dressingshop_backend/server.js`: the API starts listening before connecting to MongoDB and retries the connection. While the database is unreachable it returns `503` with proper CORS headers instead of crashing, so a database outage no longer appears in browsers as a CORS error.
-- AI: `utils/groq.js` (model discovery, retries, timeouts), `routes/stylistRoutes.js` (vision), `routes/chatbotRoutes.js` (assistant). The Groq key never reaches the browser.
-- Security: rate limits on auth (40 per 15 minutes) and AI (20 per minute), security headers, a strict CSP on Vercel (`vercel.json`), escaped search input, and whitelisted product fields.
+docs/screenshots/                 images used in this README
+```
+</details>
 
-## Health check
+## Credits
 
-`GET /api/health` returns `{"status":"OK","database":"connected","ai":"configured"}` when everything is wired up.
+Product and banner photos come from Wikimedia Commons under CC0, CC BY and CC BY-SA licences. Several were recoloured to match each product's colour. Authors and licences are listed on the store's [photo credits page](https://sri-pothys-silks-readymades.vercel.app/credits.html). The admin screenshot uses demo data.
+
+<div align="center">
+<br>
+<sub>Built by <a href="https://github.com/kaviyasudhanc0404-source">KAVIYASUDHAN</a> for Sri Pothys Silks & Readymades, Swamimalai.</sub>
+</div>
